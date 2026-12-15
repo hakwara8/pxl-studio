@@ -101,6 +101,18 @@ const AR: Record<string, string> = {
   'Add to artboard': 'إضافة إلى اللوحة', 'Delete ornament': 'حذف الزخرفة',
   'Ornament added to artboard': 'تمت إضافة الزخرفة إلى اللوحة',
   'Imported ornaments': 'زخارف مستوردة',
+  // vectors / EPS
+  'Vectors': 'المتجهات', 'Vector folder': 'مجلد المتجهات', 'Vector files': 'ملفات المتجهات',
+  'Vector folder hint': 'احفظ ملفات EPS/SVG هنا. يتم تحويل EPS تلقائياً عبر Ghostscript ثم استيراده كطبقة SVG. يمكنك أيضاً وضع الملفات يدوياً ثم إعادة تحميل المجلد.',
+  'No vector files found in the vector folder.': 'لا توجد ملفات متجهات في المجلد.',
+  'Import vectors': 'استيراد متجهات', 'Imported vectors:': 'تم استيراد المتجهات:',
+  'Import EPS…': 'استيراد EPS…',
+  'Ghostscript': 'Ghostscript', 'Detect Ghostscript': 'اكتشاف Ghostscript',
+  'Checking…': 'جارٍ الفحص…', 'Detected': 'مكتشف', 'Not detected': 'غير مكتشف',
+  'EPS import requires Ghostscript. Download:': 'استيراد EPS يتطلب تثبيت Ghostscript. حمّل من:',
+  'EPS/SVG import destination': 'وجهة استيراد EPS/SVG',
+  'EPS destination hint': 'المستند: استيراد المتجه كطبقات فقط. المكتبة: نسخ الملف إلى مجلد المتجهات فقط. كلاهما: نسخ + استيراد.',
+
 };
 export const lang: 'ar' | 'en' = (() => {
   try { const v = localStorage.getItem('pxl.lang'); if (v === 'ar' || v === 'en') return v; } catch { /* ignore */ }

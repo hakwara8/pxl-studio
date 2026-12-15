@@ -29,6 +29,17 @@
         { "path": "$APPDATA" },
         { "path": "$APPDATA/**" }
       ]
+    },
+    "shell:allow-execute",
+    "shell:allow-spawn",
+    {
+      "identifier": "shell:allow-execute",
+      "allow": [
+        { "name": "gswin64c", "cmd": "gswin64c", "args": true },
+        { "name": "gswin32c", "cmd": "gswin32c", "args": true },
+        { "name": "gs", "cmd": "gs", "args": true },
+        { "name": "exec-sh", "cmd": "sh", "args": true }
+      ]
     }
   ]
 }

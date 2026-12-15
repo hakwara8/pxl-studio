@@ -4,9 +4,10 @@ import { getSettings, saveSettings } from './settings';
 export const BRUSH_DIR_EXTS = ['abr', 'gbr', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'];
 export const FONT_DIR_EXTS = ['ttf', 'otf', 'woff', 'woff2'];
 export const ORNAMENT_DIR_EXTS = ['csh'];
+export const VECTOR_DIR_EXTS = ['eps', 'svg'];
 export const FALLBACK_APPDATA = 'AppData';
 
-type DirKind = 'brushes' | 'fonts' | 'ornaments';
+type DirKind = 'brushes' | 'fonts' | 'ornaments' | 'vectors';
 
 export interface DirFile { name: string; path: string; size?: number }
 
@@ -82,8 +83,8 @@ async function vRemove(path: string): Promise<void> {
   await vDo('readwrite', s => s.delete(path));
 }
 
-function dirKey(kind: DirKind): 'brushDir' | 'fontDir' | 'ornamentDir' {
-  return kind === 'brushes' ? 'brushDir' : kind === 'fonts' ? 'fontDir' : 'ornamentDir';
+function dirKey(kind: DirKind): 'brushDir' | 'fontDir' | 'ornamentDir' | 'vectorDir' {
+  return kind === 'brushes' ? 'brushDir' : kind === 'fonts' ? 'fontDir' : kind === 'ornaments' ? 'ornamentDir' : 'vectorDir';
 }
 
 /** Returns AppData/brushes (creates it if needed). Honors a custom path in settings. */
@@ -92,15 +93,20 @@ export async function getBrushDir(): Promise<string> { return getDir('brushes');
 export async function getFontDir(): Promise<string> { return getDir('fonts'); }
 /** Returns AppData/ornaments (creates it if needed). Honors a custom path in settings. */
 export async function getOrnamentDir(): Promise<string> { return getDir('ornaments'); }
+/** Returns AppData/vector (creates it if needed). Honors a custom path in settings. */
+export async function getVectorDir(): Promise<string> { return getDir('vectors'); }
+
+const DIR_NAME: Record<DirKind, string> = { brushes: 'brushes', fonts: 'fonts', ornaments: 'ornaments', vectors: 'vector' };
 
 async function getDir(kind: DirKind): Promise<string> {
   const s = getSettings();
   const key = dirKey(kind);
   const saved = (s[key] || '').trim();
+  const folder = DIR_NAME[kind];
   if (isTauri()) {
     const P = await Path();
     let dir = saved;
-    if (!dir) dir = await P.join(await P.appDataDir(), kind);
+    if (!dir) dir = await P.join(await P.appDataDir(), folder);
     try {
       const fs = await FS();
       if (!(await fs.exists(dir))) await fs.mkdir(dir, { recursive: true });
@@ -110,7 +116,7 @@ async function getDir(kind: DirKind): Promise<string> {
     if (saved !== dir) { try { await saveSettings({ [key]: dir } as any); } catch { /* ignore */ } }
     return dir;
   }
-  const dir = saved || `${FALLBACK_APPDATA}/${kind}`;
+  const dir = saved || `${FALLBACK_APPDATA}/${folder}`;
   if (saved !== dir) { try { await saveSettings({ [key]: dir } as any); } catch { /* ignore */ } }
   return dir;
 }
@@ -126,10 +132,13 @@ export async function copyToBrushDir(file: File): Promise<DirFile> { return copy
 export async function copyToFontDir(file: File): Promise<DirFile> { return copyToDir(file, 'fonts'); }
 /** Copy a user-selected file into the ornament folder (AppData/ornaments). */
 export async function copyToOrnamentDir(file: File): Promise<DirFile> { return copyToDir(file, 'ornaments'); }
+/** Copy a user-selected file into the vector folder (AppData/vector). */
+export async function copyToVectorDir(file: File): Promise<DirFile> { return copyToDir(file, 'vectors'); }
 
 async function copyToDir(file: File, kind: DirKind): Promise<DirFile> {
-  const dir = kind === 'brushes' ? await getBrushDir() : kind === 'fonts' ? await getFontDir() : await getOrnamentDir();
-  const name = safeName(file.name, kind === 'brushes' ? 'brush.png' : kind === 'fonts' ? 'font.ttf' : 'ornament.csh');
+  const dir = kind === 'brushes' ? await getBrushDir() : kind === 'fonts' ? await getFontDir() : kind === 'ornaments' ? await getOrnamentDir() : await getVectorDir();
+  const fallback = kind === 'brushes' ? 'brush.png' : kind === 'fonts' ? 'font.ttf' : kind === 'ornaments' ? 'ornament.csh' : 'vector.svg';
+  const name = safeName(file.name, fallback);
   const buf = await file.arrayBuffer();
   if (isTauri()) {
     const P = await Path();
@@ -148,9 +157,11 @@ export async function listBrushFiles(): Promise<DirFile[]> { return listDir('bru
 export async function listFontFiles(): Promise<DirFile[]> { return listDir('fonts', FONT_DIR_EXTS); }
 /** List Photoshop shape files (.csh) in the ornament folder. */
 export async function listOrnamentFiles(): Promise<DirFile[]> { return listDir('ornaments', ORNAMENT_DIR_EXTS); }
+/** List vector files (.eps/.svg) in the vector folder. */
+export async function listVectorFiles(): Promise<DirFile[]> { return listDir('vectors', VECTOR_DIR_EXTS); }
 
 async function listDir(kind: DirKind, exts: string[]): Promise<DirFile[]> {
-  const dir = kind === 'brushes' ? await getBrushDir() : kind === 'fonts' ? await getFontDir() : await getOrnamentDir();
+  const dir = kind === 'brushes' ? await getBrushDir() : kind === 'fonts' ? await getFontDir() : kind === 'ornaments' ? await getOrnamentDir() : await getVectorDir();
   if (isTauri()) {
     try {
       const P = await Path();
@@ -178,6 +189,27 @@ async function listDir(kind: DirKind, exts: string[]): Promise<DirFile[]> {
 }
 
 /** Read a file from the brush/font folder back as a browser File. */
+/** Write bytes to a managed/temp file path (Tauri) or virtual FS (browser fallback). */
+export async function writeManagedFile(path: string, data: Uint8Array | ArrayBuffer): Promise<void> {
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+  if (isTauri()) {
+    const fs = await FS();
+    // ensure parent dir exists best-effort
+    try {
+      const P = await Path();
+      const sep = path.includes('\\') ? '\\' : '/';
+      const parent = path.slice(0, path.lastIndexOf(sep));
+      if (parent && !(await fs.exists(parent))) await fs.mkdir(parent, { recursive: true });
+      void P;
+    } catch { /* ignore */ }
+    await fs.writeFile(path, bytes);
+    return;
+  }
+  const name = path.split(/[\\/]/).pop() || 'file';
+  const dir = path.slice(0, Math.max(0, path.length - name.length - 1)) || FALLBACK_APPDATA;
+  await vWrite(dir, name, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+}
+
 export async function readDirFile(path: string, name: string): Promise<File> {
   let data: ArrayBuffer | null = null;
   if (isTauri()) {
@@ -207,6 +239,9 @@ export async function readFontDirFiles(): Promise<{ file: File; path: string }[]
 }
 export async function readOrnamentDirFiles(): Promise<{ file: File; path: string }[]> {
   return readDirFiles(await listOrnamentFiles());
+}
+export async function readVectorDirFiles(): Promise<{ file: File; path: string }[]> {
+  return readDirFiles(await listVectorFiles());
 }
 
 /** Remove a file from a managed folder (used when an imported file turns out to be invalid). */

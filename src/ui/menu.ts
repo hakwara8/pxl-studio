@@ -89,6 +89,7 @@ const items = (): Item[][] => [
     { label: 'Open…', fn: () => A.openDialog('open'), key: 'Ctrl+O' },
     { label: 'Import…', fn: () => A.openDialog('import'), key: 'Ctrl+I' },
     { label: 'Import Photoshop shapes (.csh)…', fn: () => A.importCshDialog() },
+    { label: 'Import EPS…', fn: () => A.importEpsDialog() },
     { sep: true },
     { label: 'Save', fn: () => A.saveDoc(false), key: 'Ctrl+S' },
     { label: 'Save as…', fn: () => A.saveDoc(true), key: 'Ctrl+Shift+S' },

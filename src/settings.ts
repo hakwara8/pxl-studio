@@ -7,6 +7,8 @@ export type AbrImportMode = 'ellipse' | 'circle' | 'skip';
 export type CshImportMode = 'document' | 'library' | 'both';
 /** How document layers are arranged when importing CSH shapes. */
 export type CshPlacement = 'grid' | 'original';
+/** Where imported EPS/SVG vectors go. */
+export type EpsImportMode = 'document' | 'library' | 'both';
 
 export interface Settings {
   theme: ThemeSetting;
@@ -17,14 +19,19 @@ export interface Settings {
   fontDir: string;
   /** resolved path of the ornament folder (AppData/ornaments by default) */
   ornamentDir: string;
+  /** resolved path of the vector folder (AppData/vector by default) */
+  vectorDir: string;
   abrImportMode: AbrImportMode;
   cshImportMode: CshImportMode;
   cshPlacement: CshPlacement;
+  epsImportMode: EpsImportMode;
+  /** optional path to Ghostscript executable (gswin64c / gs) */
+  gsPath: string;
 }
 
 export const SETTINGS_FILE = 'settings.json';
 const LS_KEY = 'pxl.settings.v2';
-const SETTINGS_KEYS: (keyof Settings)[] = ['theme', 'language', 'brushDir', 'fontDir', 'ornamentDir', 'abrImportMode', 'cshImportMode', 'cshPlacement'];
+const SETTINGS_KEYS: (keyof Settings)[] = ['theme', 'language', 'brushDir', 'fontDir', 'ornamentDir', 'vectorDir', 'abrImportMode', 'cshImportMode', 'cshPlacement', 'epsImportMode', 'gsPath'];
 
 const defaultLang = (): LangSetting => {
   try { const v = localStorage.getItem('pxl.lang'); if (v === 'ar' || v === 'en') return v; } catch { /* ignore */ }
@@ -45,9 +52,12 @@ export const defaultSettings = (): Settings => ({
   brushDir: '',
   fontDir: '',
   ornamentDir: '',
+  vectorDir: '',
   abrImportMode: 'ellipse',
   cshImportMode: 'both',
   cshPlacement: 'grid',
+  epsImportMode: 'both',
+  gsPath: '',
 });
 
 function sanitize(raw: Partial<Settings> | null | undefined, base: Settings): Settings {
@@ -58,12 +68,15 @@ function sanitize(raw: Partial<Settings> | null | undefined, base: Settings): Se
   if (typeof raw.brushDir === 'string') s.brushDir = raw.brushDir;
   if (typeof raw.fontDir === 'string') s.fontDir = raw.fontDir;
   if (typeof raw.ornamentDir === 'string') s.ornamentDir = raw.ornamentDir;
+  if (typeof raw.vectorDir === 'string') s.vectorDir = raw.vectorDir;
   if (raw.abrImportMode === 'ellipse' || raw.abrImportMode === 'circle' || raw.abrImportMode === 'skip') s.abrImportMode = raw.abrImportMode;
   if (raw.cshImportMode === 'document' || raw.cshImportMode === 'library' || raw.cshImportMode === 'both') s.cshImportMode = raw.cshImportMode;
   // migrate legacy v2 files where cshImportMode stored the placement (grid/original)
   else if ((raw.cshImportMode as unknown) === 'grid' || (raw.cshImportMode as unknown) === 'original') s.cshImportMode = 'both';
   if (raw.cshPlacement === 'grid' || raw.cshPlacement === 'original') s.cshPlacement = raw.cshPlacement;
   else if ((raw.cshImportMode as unknown) === 'grid' || (raw.cshImportMode as unknown) === 'original') s.cshPlacement = raw.cshImportMode as unknown as CshPlacement;
+  if (raw.epsImportMode === 'document' || raw.epsImportMode === 'library' || raw.epsImportMode === 'both') s.epsImportMode = raw.epsImportMode;
+  if (typeof raw.gsPath === 'string') s.gsPath = raw.gsPath;
   return s;
 }
 
