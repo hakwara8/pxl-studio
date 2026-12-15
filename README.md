@@ -127,3 +127,4 @@ src-tauri/        غلاف Tauri (Rust) لتشغيله كتطبيق حاسوب �
 
 ## بناء ملف التثبيت لـ Windows (بلا Rust على جهازك)
 ارفع المشروع إلى GitHub ثم: تبويب **Actions** ← **Build Windows installer** ← **Run workflow**. بعد 10–20 دقيقة نزّل **Naqsh-Windows-Installer** من أسفل صفحة التشغيل، وفيه `Naqsh_0.1.0_x64-setup.exe`.
+"# pxl-studio" 
