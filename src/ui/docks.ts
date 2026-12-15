@@ -4,6 +4,7 @@ import { t } from '../i18n';
 import { icon } from './icons';
 import { btn, num, check, select, slider, registerSync, syncAll, row } from './dom';
 import { BRUSH_EXT, brushes, thumb, type Tip } from '../brushes';
+import { importAbrFiles, importCshFiles, importBrushFiles } from '../actions';
 import { ORNAMENTS, SYMBOL_GROUPS, circularText, insertOrnament, insertSymbol, mirrorCopy, previewOrn, radialArray, toArabicDigits } from '../ornaments';
 
 /* ---- persist brush settings between sessions ---- */
@@ -23,6 +24,7 @@ export function pickTip(tip: Tip) {
   const b = app.brush, d = tip.def;
   b.tip = tip.id;
   b.spacing = d.spacing; b.angle = d.angle ?? 0; b.roundness = d.roundness ?? 100; b.follow = !!d.follow; b.scatter = d.scatter ?? 0;
+  if (d.size !== undefined) b.size = Math.max(1, Math.min(600, Math.round(d.size)));
   if (app.tool !== 'brush' && app.tool !== 'eraser') app.setTool('brush');
   syncAll();
 }
@@ -57,9 +59,9 @@ export function buildBrushDock(): HTMLElement {
   brushes.init().then(render);
 
   const addFiles = async (input: HTMLInputElement) => {
-    const n = await brushes.add([...(input.files || [])]);
+    const fs = [...(input.files || [])];
     input.value = '';
-    app.toast(n ? `تمت إضافة ${n} فرشاة ✓` : 'لا توجد فرشات صالحة (PNG / JPG / WebP / SVG / GBR)');
+    if (fs.length) await importBrushFiles(fs);
   };
   const accept = BRUSH_EXT.map(e => '.' + e).join(',');
   const filesIn = h('input', { type: 'file', multiple: true, accept, hidden: true });
@@ -67,6 +69,18 @@ export function buildBrushDock(): HTMLElement {
   dirIn.setAttribute('webkitdirectory', '');
   filesIn.addEventListener('change', () => addFiles(filesIn));
   dirIn.addEventListener('change', () => addFiles(dirIn));
+  const abrIn = h('input', { type: 'file', multiple: true, accept: '.abr', hidden: true });
+  abrIn.addEventListener('change', async () => {
+    const fs = [...(abrIn.files || [])];
+    abrIn.value = '';
+    if (fs.length) await importAbrFiles(fs);
+  });
+  const cshIn = h('input', { type: 'file', multiple: true, accept: '.csh', hidden: true });
+  cshIn.addEventListener('change', async () => {
+    const fs = [...(cshIn.files || [])];
+    cshIn.value = '';
+    if (fs.length) await importCshFiles(fs);
+  });
 
   const del = btn('', () => {
     const cur = brushes.get(app.brush.tip);
@@ -84,7 +98,9 @@ export function buildBrushDock(): HTMLElement {
     h('div', { class: 'bd-btns' },
       btn('', () => filesIn.click(), { icon: 'plus', title: 'Import brushes (images / SVG / GBR)', cls: 'ico' }),
       btn('', () => dirIn.click(), { icon: 'folder', title: 'Import a brushes folder', cls: 'ico' }),
-      del, inv.el, filesIn, dirIn,
+      btn('ABR', () => abrIn.click(), { title: 'Import Photoshop brushes (.abr)', cls: 'ico abr-import' }),
+      btn('CSH', () => cshIn.click(), { title: 'Import Photoshop shapes (.csh)', cls: 'ico csh-import' }),
+      del, inv.el, filesIn, dirIn, abrIn, cshIn,
     ),
     h('div', { class: 'hint' }, t('Brush hint')),
   );

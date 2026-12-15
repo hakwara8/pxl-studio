@@ -1,20 +1,24 @@
 import type { PNode, M } from './types';
 import { app } from './app';
-import { mkNode, defFilt } from './doc';
+import { mkNode, mkShape, solid, deepClone, defFilt } from './doc';
 import { T, S, mul, I } from './geom';
 import { importSVG, exportSVG } from './svgio';
+import { parseCsh } from './csh';
 import { saveProject, loadProject } from './pxl';
 import { exportRaster, exportICO, exportPDF, exportPSD, importPSD, fileToCanvas, type RasterFmt } from './rasterio';
 import { saveFile, pickFiles, extOf, baseName, F, type Filter } from './fileio';
-import { registerFont, restoreFonts } from './fonts';
+import { registerFont, restoreFonts, registerUserFont, loadUserFonts, knownFontSources, fontMime } from './fonts';
 import { removeColor, autoCropAlpha } from './pixel';
-import { localBox } from './layout';
+import { localBox, invalidate } from './layout';
 import { renderToCanvas } from './render';
+import { brushes, BRUSH_EXT } from './brushes';
+import { getSettings } from './settings';
+import { copyToBrushDir, copyToFontDir, readBrushDirFiles, readFontDirFiles, removeStoredFile, FONT_DIR_EXTS } from './storage';
 
 const doc = () => app.doc;
 const fit = () => requestAnimationFrame(() => app.vp.fit());
 const IMG = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'avif', 'jfif', 'ico'];
-export const ACCEPT = '.pxl,.svg,.psd,.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif,.ico,image/*';
+export const ACCEPT = '.pxl,.svg,.psd,.png,.jpg,.jpeg,.webp,.gif,.bmp,.avif,.ico,.abr,.csh,image/*';
 
 const confirmDiscard = () => !doc().dirty || confirm('هناك تغييرات غير محفوظة. هل تريد المتابعة بدونها؟');
 
@@ -61,9 +65,131 @@ function placeImported(nodes: PNode[], w: number, h: number, fitFrac = 0.8) {
   d.commit();
 }
 
+/** Copy imported files into the managed folder first (best effort) and return their destination paths. */
+async function archiveFiles(fs: File[], kind: 'brushes' | 'fonts'): Promise<(string | undefined)[]> {
+  const out: (string | undefined)[] = [];
+  for (const f of fs) {
+    try {
+      const r = kind === 'brushes' ? await copyToBrushDir(f) : await copyToFontDir(f);
+      out.push(r.path);
+    } catch (e) {
+      console.warn(`storage: could not copy "${f.name}" to ${kind} folder`, e);
+      out.push(undefined);
+    }
+  }
+  return out;
+}
+
+export async function importAbrFiles(fs: File[]) {
+  if (!fs.length) return;
+  const sources = await archiveFiles(fs, 'brushes');
+  const r = await brushes.addAbr(fs, sources);
+  const parts: string[] = [];
+  if (r.added) parts.push(`تمت إضافة ${r.added} فرشاة من ABR ✓`);
+  if (r.skipped) parts.push(`تم تخطي ${r.skipped} فرشاة لا تحتوي على صورة نقطية (ديناميكية/غير مدعومة)`);
+  if (!r.persisted) parts.push('تعذر حفظ بعض الفرش في IndexedDB');
+  if (r.errors.length) {
+    console.error('ABR import errors:', r.errors);
+    parts.push('تعذر قراءة ملف ABR: ' + r.errors[0]);
+  }
+  if (!parts.length) parts.push('لا توجد فرش صالحة في ملف ABR');
+  app.toast(parts.join(' — '), r.errors.length ? 6000 : 4500);
+}
+
+/** Import image/SVG/GBR brush files (copies the originals into AppData/brushes first). */
+export async function importBrushFiles(fs: File[]) {
+  const valid = fs.filter(f => BRUSH_EXT.includes(extOf(f.name)));
+  if (!valid.length) { app.toast('لا توجد فرشات صالحة (PNG / JPG / WebP / SVG / GBR / ABR)'); return 0; }
+  const sources = await archiveFiles(valid, 'brushes');
+  const n = await brushes.add(valid, sources);
+  app.toast(n ? `تمت إضافة ${n} فرشاة ✓` : 'لا توجد فرشات صالحة (PNG / JPG / WebP / SVG / GBR / ABR)');
+  return n;
+}
+
+export async function importCshFiles(fs: File[]) {
+  if (!fs.length) return;
+  const d = doc();
+  const mode = getSettings().cshImportMode;
+  let added = 0, skipped = 0;
+  const errors: string[] = [];
+  // keep a copy of the source CSH in the managed brush folder (per import policy)
+  await archiveFiles(fs, 'brushes');
+  for (const f of fs) {
+    try {
+      const parsed = await parseCsh(await f.arrayBuffer(), baseName(f.name));
+      skipped += parsed.skipped.length;
+      for (const s of parsed.skipped) console.info(`CSH: skipped "${s.name}" (${s.reason})`);
+      for (const w of parsed.warnings) console.info(`CSH: ${w}`);
+      const shapes = parsed.shapes;
+      if (!shapes.length) continue;
+      const ids: string[] = [];
+      const makeShapeNode = (s: typeof shapes[number]) => {
+        const n = mkShape('path', s.width, s.height);
+        n.name = s.name;
+        n.shape!.subs = s.subs;
+        n.fill = app.fill.type !== 'none' ? deepClone(app.fill) : solid('#1a9ad6');
+        invalidate(n);
+        d.add(n, { select: false });
+        ids.push(n.id);
+        return n;
+      };
+      if (mode === 'original') {
+        // place each shape at its CSH bounding-box offset with 1:1 dimensions
+        for (const s of shapes) {
+          const n = makeShapeNode(s);
+          n.m = T(s.x || 0, s.y || 0);
+        }
+      } else {
+        // arrange imported shapes in a centered grid scaled to fit 80% of the artboard
+        const cols = Math.ceil(Math.sqrt(shapes.length));
+        const rows = Math.ceil(shapes.length / cols);
+        const maxW = Math.max(...shapes.map(s => s.width));
+        const maxH = Math.max(...shapes.map(s => s.height));
+        const gap = Math.max(16, Math.min(d.w, d.h) * 0.04);
+        const availW = Math.max(1, d.w * 0.8 - gap * (cols - 1));
+        const availH = Math.max(1, d.h * 0.8 - gap * (rows - 1));
+        const k = Math.min(1, availW / (cols * maxW), availH / (rows * maxH));
+        const totalW = cols * maxW * k + (cols - 1) * gap;
+        const totalH = rows * maxH * k + (rows - 1) * gap;
+        const x0 = (d.w - totalW) / 2, y0 = (d.h - totalH) / 2;
+        shapes.forEach((s, i) => {
+          const n = makeShapeNode(s);
+          const col = i % cols, row = Math.floor(i / cols);
+          const x = x0 + col * (maxW * k + gap) + (maxW * k - s.width * k) / 2;
+          const y = y0 + row * (maxH * k + gap) + (maxH * k - s.height * k) / 2;
+          n.m = mul(T(x, y), S(k, k));
+        });
+      }
+      d.select(ids);
+      d.commit();
+      app.vp.invalidate();
+      added += shapes.length;
+    } catch (e: any) {
+      console.error(`CSH: failed to parse "${f.name}"`, e);
+      errors.push(`${f.name}: ${e?.message || e}`);
+    }
+  }
+  const parts: string[] = [];
+  if (added) parts.push(`تمت إضافة ${added} شكل من CSH ✓`);
+  if (skipped) parts.push(`تم تخطي ${skipped} شكل/مسار غير مدعوم`);
+  if (errors.length) {
+    console.error('CSH import errors:', errors);
+    parts.push('تعذر قراءة ملف CSH: ' + errors[0]);
+  }
+  if (!parts.length) parts.push('لا توجد أشكال صالحة في ملف CSH');
+  app.toast(parts.join(' — '), errors.length || skipped ? 6000 : 4000);
+}
+
+export async function importCshDialog() {
+  const fs = await pickFiles('.csh', true);
+  if (fs.length) await importCshFiles(fs);
+}
+
 export async function openFile(f: File, mode: 'open' | 'import' = 'open', handle?: any) {
   const ext = extOf(f.name), d = doc();
   try {
+    if (ext === 'abr') { await importAbrFiles([f]); return; }
+    if (ext === 'csh') { await importCshFiles([f]); return; }
     if (ext === 'pxl') {
       if (mode === 'import') { app.toast('استعمل «فتح» لملفات .pxl'); return; }
       if (!confirmDiscard()) return;
@@ -120,11 +246,98 @@ export async function openDialog(mode: 'open' | 'import' = 'open') {
 export async function addFontFiles(fs: File[]) {
   for (const f of fs) {
     const name = baseName(f.name), ext = extOf(f.name);
-    try { await registerFont(doc(), name, await f.arrayBuffer(), ext); app.toast('تمت إضافة الخط: ' + name); app.txt.font = name; app.emit('style'); }
-    catch { app.toast('الخط غير صالح: ' + f.name); }
+    if (!FONT_DIR_EXTS.includes(ext)) continue;
+    let dest: { path: string } | null = null;
+    try { dest = await copyToFontDir(f); }
+    catch (e) { console.warn(`storage: could not copy font "${f.name}" to fonts folder`, e); }
+    try {
+      const buf = await f.arrayBuffer();
+      await registerUserFont(name, buf, ext, { source: dest?.path });
+      doc().fonts.set(name, { name, data: buf.slice(0), mime: fontMime(ext), ext });
+      app.toast('تمت إضافة الخط: ' + name);
+      app.txt.font = name;
+      app.emit('style');
+    } catch {
+      if (dest) await removeStoredFile(dest.path);
+      app.toast('الخط غير صالح: ' + f.name);
+    }
   }
 }
+
+/* ---------------- managed folders: auto-load & reload ---------------- */
+export async function syncBrushFolder(notify = true) {
+  const entries = await readBrushDirFiles();
+  const r = await brushes.addFromFolder(entries);
+  const files = entries.length;
+  const total = brushes.tips.filter(t => t.user).length;
+  if (notify) {
+    const parts: string[] = [];
+    if (r.added) parts.push(`تم تحميل ${r.added} فرشاة من مجلد الفرش ✓`);
+    else parts.push('مجلد الفرش محدّث');
+    if (r.skipped) parts.push(`تم تخطي ${r.skipped}`);
+    if (r.errors.length) parts.push('تعذر قراءة: ' + r.errors[0]);
+    app.toast(parts.join(' — '), 3500);
+  }
+  if (r.errors.length) console.error('Brush folder errors:', r.errors);
+  return { added: r.added, skipped: r.skipped, errors: r.errors, files, total };
+}
+
+export async function syncFontFolder(notify = true) {
+  const entries = await readFontDirFiles();
+  const known = knownFontSources();
+  let added = 0, skipped = 0;
+  const errors: string[] = [];
+  for (const { file, path } of entries) {
+    if (known.has(path)) continue;
+    const ext = extOf(file.name);
+    if (!FONT_DIR_EXTS.includes(ext)) { skipped++; continue; }
+    const name = baseName(file.name);
+    try {
+      const buf = await file.arrayBuffer();
+      await registerUserFont(name, buf, ext, { source: path });
+      if (!doc().fonts.has(name)) doc().fonts.set(name, { name, data: buf.slice(0), mime: fontMime(ext), ext });
+      added++;
+    } catch (e: any) {
+      console.warn(`Font folder: could not load "${file.name}"`, e);
+      errors.push(`${file.name}: ${e?.message || e}`);
+      skipped++;
+    }
+  }
+  if (added) app.emit('style');
+  if (notify) {
+    const parts: string[] = [];
+    if (added) parts.push(`تم تحميل ${added} خط من مجلد الخطوط ✓`);
+    else parts.push('مجلد الخطوط محدّث');
+    if (skipped) parts.push(`تم تخطي ${skipped}`);
+    app.toast(parts.join(' — '), 3500);
+  }
+  return { added, skipped, errors, files: entries.length };
+}
+
+export async function reloadBrushLibrary() { return syncBrushFolder(true); }
+export async function reloadFontLibrary() { return syncFontFolder(true); }
+
+/** Startup: restore persistent libraries and load any new files from AppData/brushes and AppData/fonts. */
+export async function bootstrapLibraries() {
+  try { await loadUserFonts(); } catch (e) { console.warn('fonts: load library failed', e); }
+  let brush = { added: 0, skipped: 0, errors: [] as string[], files: 0, total: 0 };
+  let font = { added: 0, skipped: 0, errors: [] as string[], files: 0 };
+  try { brush = await syncBrushFolder(false); } catch (e) { console.warn('brushes: folder sync failed', e); }
+  try { font = await syncFontFolder(false); } catch (e) { console.warn('fonts: folder sync failed', e); }
+  if (brush.added || font.added) {
+    console.info(`Folders: loaded ${brush.added} brushes and ${font.added} fonts`);
+  }
+  return { brush, font };
+}
+
 export async function handleFiles(fs: File[]) {
+  const abrs = fs.filter(f => extOf(f.name) === 'abr');
+  if (abrs.length) await importAbrFiles(abrs);
+  const cshs = fs.filter(f => extOf(f.name) === 'csh');
+  if (cshs.length) await importCshFiles(cshs);
+  const gbrs = fs.filter(f => extOf(f.name) === 'gbr');
+  if (gbrs.length) await importBrushFiles(gbrs);
+  fs = fs.filter(f => !['abr', 'csh', 'gbr'].includes(extOf(f.name)));
   const fonts = fs.filter(f => ['ttf', 'otf', 'woff', 'woff2'].includes(extOf(f.name)));
   if (fonts.length) await addFontFiles(fonts);
   const rest = fs.filter(f => !fonts.includes(f));

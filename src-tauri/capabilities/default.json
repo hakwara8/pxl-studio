@@ -6,11 +6,29 @@
   "permissions": [
     "core:default",
     "dialog:default",
+    "store:default",
     "fs:default",
     "fs:allow-read-file",
     "fs:allow-write-file",
+    "fs:allow-read-dir",
+    "fs:allow-exists",
+    "fs:allow-mkdir",
+    "fs:allow-remove",
+    "fs:allow-app-read-recursive",
+    "fs:allow-app-write-recursive",
+    "fs:allow-app-meta-recursive",
+    "fs:scope-app-recursive",
     "fs:scope-appdata",
+    "fs:scope-appdata-recursive",
     "fs:scope-download",
-    "fs:scope-home"
+    "fs:scope-home",
+    "opener:default",
+    {
+      "identifier": "opener:allow-open-path",
+      "allow": [
+        { "path": "$APPDATA" },
+        { "path": "$APPDATA/**" }
+      ]
+    }
   ]
 }

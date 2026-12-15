@@ -14,6 +14,7 @@ import { initContextMenu } from './ui/ctxmenu';
 import * as A from './actions';
 import { finishEdit } from './tools_draw';
 import { isTauri } from './fileio';
+import { loadSettings, applyTheme } from './settings';
 
 const root = document.getElementById('app')!;
 
@@ -88,6 +89,12 @@ app.doc.name = 'Untitled';
 requestAnimationFrame(() => vp.fit());
 window.addEventListener('resize', () => vp.resize());
 
+/* -------- settings + managed libraries (brushes/fonts folders) -------- */
+void loadSettings()
+  .then(s => { applyTheme(s.theme); })
+  .catch(e => console.warn('settings: load failed', e))
+  .finally(() => { void A.bootstrapLibraries().catch(e => console.warn('libraries: bootstrap failed', e)); });
+
 /* -------- keyboard -------- */
 function isEditable(el: Element | null) {
   if (!el) return false;
@@ -128,6 +135,7 @@ window.addEventListener('keydown', e => {
     if (k === '-') { e.preventDefault(); vp.zoomAt(0.8); return; }
     if (k === '0') { e.preventDefault(); vp.setZoom(1); return; }
     if (k === '1') { e.preventDefault(); vp.fit(); return; }
+    if (k === ',') { e.preventDefault(); import('./ui/settings').then(m => m.openSettings()); return; }
     return;
   }
   if (k === ']') { if (app.doc.sel.length) { app.doc.arrange(app.doc.sel, e.shiftKey ? 'up' : 'front'); app.doc.commit(); } return; }
@@ -170,6 +178,7 @@ if (!isTauri()) {
 
 /* -------- menu-driven theme sync for canvas colors -------- */
 app.on('theme', () => vp.invalidate());
+window.addEventListener('naqsh:theme', () => vp.invalidate());
 
 /* -------- initial tool -------- */
 app.setTool('select');
