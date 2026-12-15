@@ -3,7 +3,10 @@ import { getSettings, saveSettings } from './settings';
 
 export const BRUSH_DIR_EXTS = ['abr', 'gbr', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'];
 export const FONT_DIR_EXTS = ['ttf', 'otf', 'woff', 'woff2'];
+export const ORNAMENT_DIR_EXTS = ['csh'];
 export const FALLBACK_APPDATA = 'AppData';
+
+type DirKind = 'brushes' | 'fonts' | 'ornaments';
 
 export interface DirFile { name: string; path: string; size?: number }
 
@@ -79,16 +82,18 @@ async function vRemove(path: string): Promise<void> {
   await vDo('readwrite', s => s.delete(path));
 }
 
-function dirKey(kind: 'brushes' | 'fonts'): 'brushDir' | 'fontDir' {
-  return kind === 'brushes' ? 'brushDir' : 'fontDir';
+function dirKey(kind: DirKind): 'brushDir' | 'fontDir' | 'ornamentDir' {
+  return kind === 'brushes' ? 'brushDir' : kind === 'fonts' ? 'fontDir' : 'ornamentDir';
 }
 
 /** Returns AppData/brushes (creates it if needed). Honors a custom path in settings. */
 export async function getBrushDir(): Promise<string> { return getDir('brushes'); }
 /** Returns AppData/fonts (creates it if needed). Honors a custom path in settings. */
 export async function getFontDir(): Promise<string> { return getDir('fonts'); }
+/** Returns AppData/ornaments (creates it if needed). Honors a custom path in settings. */
+export async function getOrnamentDir(): Promise<string> { return getDir('ornaments'); }
 
-async function getDir(kind: 'brushes' | 'fonts'): Promise<string> {
+async function getDir(kind: DirKind): Promise<string> {
   const s = getSettings();
   const key = dirKey(kind);
   const saved = (s[key] || '').trim();
@@ -119,10 +124,12 @@ function safeName(name: string, fallback = 'file') {
 export async function copyToBrushDir(file: File): Promise<DirFile> { return copyToDir(file, 'brushes'); }
 /** Copy a user-selected file into the font folder (AppData/fonts). */
 export async function copyToFontDir(file: File): Promise<DirFile> { return copyToDir(file, 'fonts'); }
+/** Copy a user-selected file into the ornament folder (AppData/ornaments). */
+export async function copyToOrnamentDir(file: File): Promise<DirFile> { return copyToDir(file, 'ornaments'); }
 
-async function copyToDir(file: File, kind: 'brushes' | 'fonts'): Promise<DirFile> {
-  const dir = kind === 'brushes' ? await getBrushDir() : await getFontDir();
-  const name = safeName(file.name, kind === 'brushes' ? 'brush.png' : 'font.ttf');
+async function copyToDir(file: File, kind: DirKind): Promise<DirFile> {
+  const dir = kind === 'brushes' ? await getBrushDir() : kind === 'fonts' ? await getFontDir() : await getOrnamentDir();
+  const name = safeName(file.name, kind === 'brushes' ? 'brush.png' : kind === 'fonts' ? 'font.ttf' : 'ornament.csh');
   const buf = await file.arrayBuffer();
   if (isTauri()) {
     const P = await Path();
@@ -139,9 +146,11 @@ async function copyToDir(file: File, kind: 'brushes' | 'fonts'): Promise<DirFile
 export async function listBrushFiles(): Promise<DirFile[]> { return listDir('brushes', BRUSH_DIR_EXTS); }
 /** List font files (.ttf/.otf/.woff/.woff2) in the font folder. */
 export async function listFontFiles(): Promise<DirFile[]> { return listDir('fonts', FONT_DIR_EXTS); }
+/** List Photoshop shape files (.csh) in the ornament folder. */
+export async function listOrnamentFiles(): Promise<DirFile[]> { return listDir('ornaments', ORNAMENT_DIR_EXTS); }
 
-async function listDir(kind: 'brushes' | 'fonts', exts: string[]): Promise<DirFile[]> {
-  const dir = kind === 'brushes' ? await getBrushDir() : await getFontDir();
+async function listDir(kind: DirKind, exts: string[]): Promise<DirFile[]> {
+  const dir = kind === 'brushes' ? await getBrushDir() : kind === 'fonts' ? await getFontDir() : await getOrnamentDir();
   if (isTauri()) {
     try {
       const P = await Path();
@@ -182,23 +191,22 @@ export async function readDirFile(path: string, name: string): Promise<File> {
   return new File([data], name, { type: mimeOf(name) });
 }
 
-export async function readBrushDirFiles(): Promise<{ file: File; path: string }[]> {
-  const files = await listBrushFiles();
+async function readDirFiles(list: DirFile[]): Promise<{ file: File; path: string }[]> {
   const out: { file: File; path: string }[] = [];
-  for (const f of files) {
+  for (const f of list) {
     try { out.push({ file: await readDirFile(f.path, f.name), path: f.path }); }
     catch (e) { console.warn(`storage: cannot read ${f.path}`, e); }
   }
   return out;
 }
+export async function readBrushDirFiles(): Promise<{ file: File; path: string }[]> {
+  return readDirFiles(await listBrushFiles());
+}
 export async function readFontDirFiles(): Promise<{ file: File; path: string }[]> {
-  const files = await listFontFiles();
-  const out: { file: File; path: string }[] = [];
-  for (const f of files) {
-    try { out.push({ file: await readDirFile(f.path, f.name), path: f.path }); }
-    catch (e) { console.warn(`storage: cannot read ${f.path}`, e); }
-  }
-  return out;
+  return readDirFiles(await listFontFiles());
+}
+export async function readOrnamentDirFiles(): Promise<{ file: File; path: string }[]> {
+  return readDirFiles(await listOrnamentFiles());
 }
 
 /** Remove a file from a managed folder (used when an imported file turns out to be invalid). */

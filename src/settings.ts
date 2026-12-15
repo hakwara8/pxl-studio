@@ -3,7 +3,10 @@ import { isTauri } from './fileio';
 export type ThemeSetting = 'system' | 'light' | 'dark';
 export type LangSetting = 'ar' | 'en';
 export type AbrImportMode = 'ellipse' | 'circle' | 'skip';
-export type CshImportMode = 'grid' | 'original';
+/** Where imported CSH shapes go: document layers, persistent ornament library, or both. */
+export type CshImportMode = 'document' | 'library' | 'both';
+/** How document layers are arranged when importing CSH shapes. */
+export type CshPlacement = 'grid' | 'original';
 
 export interface Settings {
   theme: ThemeSetting;
@@ -12,12 +15,16 @@ export interface Settings {
   brushDir: string;
   /** resolved path of the font folder (AppData/fonts by default) */
   fontDir: string;
+  /** resolved path of the ornament folder (AppData/ornaments by default) */
+  ornamentDir: string;
   abrImportMode: AbrImportMode;
   cshImportMode: CshImportMode;
+  cshPlacement: CshPlacement;
 }
 
 export const SETTINGS_FILE = 'settings.json';
 const LS_KEY = 'pxl.settings.v2';
+const SETTINGS_KEYS: (keyof Settings)[] = ['theme', 'language', 'brushDir', 'fontDir', 'ornamentDir', 'abrImportMode', 'cshImportMode', 'cshPlacement'];
 
 const defaultLang = (): LangSetting => {
   try { const v = localStorage.getItem('pxl.lang'); if (v === 'ar' || v === 'en') return v; } catch { /* ignore */ }
@@ -37,8 +44,10 @@ export const defaultSettings = (): Settings => ({
   language: defaultLang(),
   brushDir: '',
   fontDir: '',
+  ornamentDir: '',
   abrImportMode: 'ellipse',
-  cshImportMode: 'grid',
+  cshImportMode: 'both',
+  cshPlacement: 'grid',
 });
 
 function sanitize(raw: Partial<Settings> | null | undefined, base: Settings): Settings {
@@ -48,8 +57,13 @@ function sanitize(raw: Partial<Settings> | null | undefined, base: Settings): Se
   if (raw.language === 'ar' || raw.language === 'en') s.language = raw.language;
   if (typeof raw.brushDir === 'string') s.brushDir = raw.brushDir;
   if (typeof raw.fontDir === 'string') s.fontDir = raw.fontDir;
+  if (typeof raw.ornamentDir === 'string') s.ornamentDir = raw.ornamentDir;
   if (raw.abrImportMode === 'ellipse' || raw.abrImportMode === 'circle' || raw.abrImportMode === 'skip') s.abrImportMode = raw.abrImportMode;
-  if (raw.cshImportMode === 'grid' || raw.cshImportMode === 'original') s.cshImportMode = raw.cshImportMode;
+  if (raw.cshImportMode === 'document' || raw.cshImportMode === 'library' || raw.cshImportMode === 'both') s.cshImportMode = raw.cshImportMode;
+  // migrate legacy v2 files where cshImportMode stored the placement (grid/original)
+  else if ((raw.cshImportMode as unknown) === 'grid' || (raw.cshImportMode as unknown) === 'original') s.cshImportMode = 'both';
+  if (raw.cshPlacement === 'grid' || raw.cshPlacement === 'original') s.cshPlacement = raw.cshPlacement;
+  else if ((raw.cshImportMode as unknown) === 'grid' || (raw.cshImportMode as unknown) === 'original') s.cshPlacement = raw.cshImportMode as unknown as CshPlacement;
   return s;
 }
 
@@ -110,13 +124,13 @@ export async function loadSettings(): Promise<Settings> {
     if (st) {
       try {
         const raw: Partial<Settings> = {};
-        for (const key of ['theme', 'language', 'brushDir', 'fontDir', 'abrImportMode', 'cshImportMode'] as const) {
+        for (const key of SETTINGS_KEYS) {
           const v = await st.get(key);
           if (v !== undefined && v !== null) (raw as any)[key] = v;
         }
         result = sanitize(raw, result);
         // keep the file complete and well-formed
-        for (const key of Object.keys(result) as (keyof Settings)[]) await st.set(key, result[key]);
+        for (const key of SETTINGS_KEYS) await st.set(key, result[key]);
         await st.save();
       } catch (e) {
         console.warn('settings: failed to read store', e);
@@ -145,7 +159,7 @@ export async function saveSettings(partial: Partial<Settings>): Promise<Settings
   const st = await tauriStore();
   if (st) {
     try {
-      for (const key of Object.keys(current) as (keyof Settings)[]) await st.set(key, current[key]);
+      for (const key of SETTINGS_KEYS) await st.set(key, current[key]);
       await st.save();
     } catch (e) {
       console.warn('settings: failed to write store', e);

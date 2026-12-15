@@ -6,6 +6,7 @@ import { btn, num, check, select, slider, registerSync, syncAll, row } from './d
 import { BRUSH_EXT, brushes, thumb, type Tip } from '../brushes';
 import { importAbrFiles, importCshFiles, importBrushFiles } from '../actions';
 import { ORNAMENTS, SYMBOL_GROUPS, circularText, insertOrnament, insertSymbol, mirrorCopy, previewOrn, radialArray, toArabicDigits } from '../ornaments';
+import { listOrnaments, removeOrnament, insertOrnamentRecord, previewOrnamentRec, ornamentBus, type OrnamentRec } from '../ornamentlib';
 
 /* ---- persist brush settings between sessions ---- */
 const KEY = 'pxl.brush.v1';
@@ -115,11 +116,49 @@ export function buildOrnamentDock(): HTMLElement {
     b.onclick = () => insertOrnament(o);
     grid.append(b);
   }
+
+  /* ---- imported ornaments library (IndexedDB pxl-ornaments) ---- */
+  const importedList = h('div', { class: 'oi-list ornament-imported-list' });
+  const renderImported = async () => {
+    let items: OrnamentRec[] = [];
+    try { items = await listOrnaments(); } catch { /* ignore */ }
+    importedList.replaceChildren();
+    if (!items.length) {
+      importedList.append(h('div', { class: 'oi-empty' }, t('No imported ornaments yet.')));
+      return;
+    }
+    for (const rec of items) {
+      const add = () => {
+        const n = insertOrnamentRecord(rec);
+        if (n) app.toast(t('Ornament added to artboard'));
+      };
+      const thumbBtn = h('button', { type: 'button', class: 'orn-thumb', title: t('Add to artboard') });
+      thumbBtn.append(previewOrnamentRec(rec, 36));
+      thumbBtn.onclick = add;
+      const addBtn = h('button', { type: 'button', class: 'orn-add', title: t('Add to artboard'), html: icon('plus', 14) });
+      addBtn.onclick = add;
+      const delBtn = h('button', { type: 'button', class: 'orn-del', title: t('Delete ornament'), html: icon('trash', 14) });
+      delBtn.onclick = async () => {
+        delBtn.disabled = true;
+        try { await removeOrnament(rec.id); } finally { delBtn.disabled = false; }
+      };
+      const item = h('div', { class: 'orn-item', 'data-ornament-id': rec.id, 'data-source': rec.source },
+        thumbBtn,
+        h('span', { class: 'orn-name', title: rec.name }, rec.name),
+        addBtn, delBtn,
+      );
+      importedList.append(item);
+    }
+  };
+  ornamentBus.on('change', () => { void renderImported(); });
+  void renderImported();
+
   const pat = { count: 8, pivot: 'doc', mirror: false };
   const circ = { text: '', radius: Math.round(Math.min(app.doc.w, app.doc.h) * 0.35), size: 70, dir: 'auto' as 'auto' | 'cw' | 'ccw', start: -90 };
   const txtIn = h('input', { type: 'text', class: 'circ-text', placeholder: t('Text on circle'), dir: 'auto' });
   txtIn.addEventListener('input', () => (circ.text = txtIn.value));
   return h('div', { class: 'orn-dock' },
+    h('div', { class: 'sub' }, t('Imported ornaments')), importedList,
     h('div', { class: 'sub' }, t('Ornaments')), grid,
     h('div', { class: 'sub' }, t('Radial pattern')),
     row('Count', num({ get: () => pat.count, min: 2, max: 64, w: 64, set: v => (pat.count = v) })),
