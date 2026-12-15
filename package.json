@@ -1,0 +1,32 @@
+{
+  "name": "pxl-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Naqsh (نقش) - محرر فيكتور وصور احترافي (SVG / PNG / WebP / .pxl)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "node tests/smoke.mjs",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
+    "ag-psd": "^34.2.4",
+    "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
+    "paper": "^0.17.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.0",
+    "playwright-core": "^1.65.2",
+    "puppeteer-core": "^26.0.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}
