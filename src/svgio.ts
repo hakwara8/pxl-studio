@@ -240,7 +240,7 @@ function pathNode(subs: Sub[], name: string): PNode {
   return n;
 }
 
-function convert(e: Element, svg: Element, lossy: string[], _fromUse?: boolean): PNode | null {
+function convert(e: Element, svg: Element, lossy: string[]): PNode | null {
   const tag = e.tagName.toLowerCase().replace(/^svg:/, '');
   if (['defs', 'style', 'title', 'desc', 'metadata', 'clippath', 'mask', 'lineargradient', 'radialgradient', 'filter', 'pattern', 'symbol', 'marker', 'script', 'foreignobject'].includes(tag)) return null;
   const m = matOf(e);
@@ -249,21 +249,6 @@ function convert(e: Element, svg: Element, lossy: string[], _fromUse?: boolean):
   let n: PNode | null = null;
   const num = (k: string, d = 0) => lenOf(e.getAttribute(k), d);
   switch (tag) {
-    case 'use': {
-      const href = e.getAttribute('href') || e.getAttribute('xlink:href') || '';
-      const ref = href.startsWith('#') ? svg.querySelector('#' + CSS.escape(href.slice(1))) : null;
-      if (!ref) { lossy.push('use'); return null; }
-      const g = mkNode('group', e.id || 'Use', { kids: [], open: false });
-      const kids = ref.tagName.toLowerCase().replace(/^svg:/, '') === 'symbol' ? Array.from(ref.children) : [ref];
-      for (const c of kids) {
-        const tag2 = c.tagName.toLowerCase().replace(/^svg:/, '');
-        const k = convert(c, svg, lossy, tag2 === 'symbol' ? undefined : true);
-        if (k) g.kids!.push(k);
-      }
-      if (!g.kids!.length) return null;
-      g.m = mul(m, T(num('x'), num('y')));
-      return g;
-    }
     case 'g': case 'a': case 'switch': {
       const g = mkNode('group', e.id || 'Group', { kids: [], open: false });
       for (const c of e.children) { const k = convert(c, svg, lossy); if (k) g.kids!.push(k); }
@@ -345,7 +330,7 @@ export function importSVG(text: string): SvgImport {
   if (root.tagName.toLowerCase() !== 'svg' || parsed.querySelector('parsererror')) throw new Error('bad svg');
   // mount hidden so computed styles (classes, inheritance) resolve
   const holder = document.createElement('div');
-  holder.style.cssText = 'position:absolute;left:-99999px;top:0;width:0;height:0;overflow:hidden;pointer-events:none';
+  holder.style.cssText = 'position:absolute;left:-99999px;top:0;width:0;height:0;overflow:hidden;visibility:hidden';
   const svg = document.importNode(root, true) as unknown as SVGSVGElement;
   holder.appendChild(svg);
   document.body.appendChild(holder);

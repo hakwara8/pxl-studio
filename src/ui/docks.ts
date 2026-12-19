@@ -4,9 +4,9 @@ import { t } from '../i18n';
 import { icon } from './icons';
 import { btn, num, check, select, slider, registerSync, syncAll, row } from './dom';
 import { BRUSH_EXT, brushes, thumb, type Tip } from '../brushes';
-import { importCshFile, insertShape, shapeLib } from '../shapelib';
-import { pathOf, subsBox } from '../geom';
+import { importAbrFiles, importCshFiles, importBrushFiles } from '../actions';
 import { ORNAMENTS, SYMBOL_GROUPS, circularText, insertOrnament, insertSymbol, mirrorCopy, previewOrn, radialArray, toArabicDigits } from '../ornaments';
+import { listOrnaments, removeOrnament, insertOrnamentRecord, previewOrnamentRec, ornamentBus, type OrnamentRec } from '../ornamentlib';
 
 /* ---- persist brush settings between sessions ---- */
 const KEY = 'pxl.brush.v1';
@@ -25,6 +25,7 @@ export function pickTip(tip: Tip) {
   const b = app.brush, d = tip.def;
   b.tip = tip.id;
   b.spacing = d.spacing; b.angle = d.angle ?? 0; b.roundness = d.roundness ?? 100; b.follow = !!d.follow; b.scatter = d.scatter ?? 0;
+  if (d.size !== undefined) b.size = Math.max(1, Math.min(600, Math.round(d.size)));
   if (app.tool !== 'brush' && app.tool !== 'eraser') app.setTool('brush');
   syncAll();
 }
@@ -59,9 +60,9 @@ export function buildBrushDock(): HTMLElement {
   brushes.init().then(render);
 
   const addFiles = async (input: HTMLInputElement) => {
-    const n = await brushes.add([...(input.files || [])]);
+    const fs = [...(input.files || [])];
     input.value = '';
-    app.toast(n ? `تمت إضافة ${n} فرشاة ✓` : 'لا توجد فرشات صالحة (PNG / JPG / WebP / SVG / GBR)');
+    if (fs.length) await importBrushFiles(fs);
   };
   const accept = BRUSH_EXT.map(e => '.' + e).join(',');
   const filesIn = h('input', { type: 'file', multiple: true, accept, hidden: true });
@@ -69,6 +70,18 @@ export function buildBrushDock(): HTMLElement {
   dirIn.setAttribute('webkitdirectory', '');
   filesIn.addEventListener('change', () => addFiles(filesIn));
   dirIn.addEventListener('change', () => addFiles(dirIn));
+  const abrIn = h('input', { type: 'file', multiple: true, accept: '.abr', hidden: true });
+  abrIn.addEventListener('change', async () => {
+    const fs = [...(abrIn.files || [])];
+    abrIn.value = '';
+    if (fs.length) await importAbrFiles(fs);
+  });
+  const cshIn = h('input', { type: 'file', multiple: true, accept: '.csh', hidden: true });
+  cshIn.addEventListener('change', async () => {
+    const fs = [...(cshIn.files || [])];
+    cshIn.value = '';
+    if (fs.length) await importCshFiles(fs);
+  });
 
   const del = btn('', () => {
     const cur = brushes.get(app.brush.tip);
@@ -86,7 +99,9 @@ export function buildBrushDock(): HTMLElement {
     h('div', { class: 'bd-btns' },
       btn('', () => filesIn.click(), { icon: 'plus', title: 'Import brushes (images / SVG / GBR)', cls: 'ico' }),
       btn('', () => dirIn.click(), { icon: 'folder', title: 'Import a brushes folder', cls: 'ico' }),
-      del, inv.el, filesIn, dirIn,
+      btn('ABR', () => abrIn.click(), { title: 'Import Photoshop brushes (.abr)', cls: 'ico abr-import' }),
+      btn('CSH', () => cshIn.click(), { title: 'Import Photoshop shapes (.csh)', cls: 'ico csh-import' }),
+      del, inv.el, filesIn, dirIn, abrIn, cshIn,
     ),
     h('div', { class: 'hint' }, t('Brush hint')),
   );
@@ -101,11 +116,49 @@ export function buildOrnamentDock(): HTMLElement {
     b.onclick = () => insertOrnament(o);
     grid.append(b);
   }
+
+  /* ---- imported ornaments library (IndexedDB pxl-ornaments) ---- */
+  const importedList = h('div', { class: 'oi-list ornament-imported-list' });
+  const renderImported = async () => {
+    let items: OrnamentRec[] = [];
+    try { items = await listOrnaments(); } catch { /* ignore */ }
+    importedList.replaceChildren();
+    if (!items.length) {
+      importedList.append(h('div', { class: 'oi-empty' }, t('No imported ornaments yet.')));
+      return;
+    }
+    for (const rec of items) {
+      const add = () => {
+        const n = insertOrnamentRecord(rec);
+        if (n) app.toast(t('Ornament added to artboard'));
+      };
+      const thumbBtn = h('button', { type: 'button', class: 'orn-thumb', title: t('Add to artboard') });
+      thumbBtn.append(previewOrnamentRec(rec, 36));
+      thumbBtn.onclick = add;
+      const addBtn = h('button', { type: 'button', class: 'orn-add', title: t('Add to artboard'), html: icon('plus', 14) });
+      addBtn.onclick = add;
+      const delBtn = h('button', { type: 'button', class: 'orn-del', title: t('Delete ornament'), html: icon('trash', 14) });
+      delBtn.onclick = async () => {
+        delBtn.disabled = true;
+        try { await removeOrnament(rec.id); } finally { delBtn.disabled = false; }
+      };
+      const item = h('div', { class: 'orn-item', 'data-ornament-id': rec.id, 'data-source': rec.source },
+        thumbBtn,
+        h('span', { class: 'orn-name', title: rec.name }, rec.name),
+        addBtn, delBtn,
+      );
+      importedList.append(item);
+    }
+  };
+  ornamentBus.on('change', () => { void renderImported(); });
+  void renderImported();
+
   const pat = { count: 8, pivot: 'doc', mirror: false };
   const circ = { text: '', radius: Math.round(Math.min(app.doc.w, app.doc.h) * 0.35), size: 70, dir: 'auto' as 'auto' | 'cw' | 'ccw', start: -90 };
   const txtIn = h('input', { type: 'text', class: 'circ-text', placeholder: t('Text on circle'), dir: 'auto' });
   txtIn.addEventListener('input', () => (circ.text = txtIn.value));
   return h('div', { class: 'orn-dock' },
+    h('div', { class: 'sub' }, t('Imported ornaments')), importedList,
     h('div', { class: 'sub' }, t('Ornaments')), grid,
     h('div', { class: 'sub' }, t('Radial pattern')),
     row('Count', num({ get: () => pat.count, min: 2, max: 64, w: 64, set: v => (pat.count = v) })),
@@ -121,7 +174,6 @@ export function buildOrnamentDock(): HTMLElement {
     row('Direction', select([['auto', 'Auto'], ['cw', 'Clockwise'], ['ccw', 'Counter-clockwise']], { get: () => circ.dir, set: v => (circ.dir = v as typeof circ.dir) })),
     row(null, btn('Insert circular text', () => { circularText(circ); })),
     h('div', { class: 'hint' }, t('Circular text hint')),
-    csDock(),
   );
 }
 
@@ -149,51 +201,3 @@ export function buildSymbolDock(): HTMLElement {
 }
 
 export { icon };
-
-/* ---------------- custom shapes from Photoshop .csh libraries ---------------- */
-function csDock(): HTMLElement {
-  const grid = h('div', { class: 'cs-grid' });
-  const setSel = h('select', { class: 'cs-set' }) as HTMLSelectElement;
-  const q = h('input', { type: 'text', class: 'bd-filter', placeholder: t('Search shapes by name') }) as HTMLInputElement;
-  const count = h('div', { class: 'cs-count' });
-  const render = () => {
-    const sets = shapeLib.sets(), cur = setSel.value;
-    setSel.replaceChildren(h('option', { value: '' }, t('All sets')), ...sets.map(s => h('option', { value: s }, s)));
-    setSel.value = sets.includes(cur) ? cur : '';
-    const needle = q.value.trim().toLowerCase();
-    const all = shapeLib.shapes.filter(s => (!setSel.value || s.set === setSel.value) && (!needle || s.name.toLowerCase().includes(needle)));
-    const list = all.slice(0, 600);
-    count.textContent = shapeLib.shapes.length ? `${all.length} / ${shapeLib.shapes.length}` + (all.length > list.length ? ' (أول 600)' : '') : '';
-    grid.replaceChildren(...list.map(s => {
-      const b = h('button', { type: 'button', class: 'cs', title: s.name });
-      const c = document.createElement('canvas'); c.width = c.height = 52;
-      const g = c.getContext('2d')!, k = 44 / Math.max(s.w, s.h);
-      g.fillStyle = '#fff'; g.fillRect(0, 0, 52, 52);
-      g.translate((52 - s.w * k) / 2, (52 - s.h * k) / 2); g.scale(k, k); g.fillStyle = '#111';
-      g.fill(pathOf(s.subs));
-      b.append(c);
-      b.onclick = () => insertShape(s);
-      return b;
-    }));
-  };
-  setSel.addEventListener('change', render);
-  q.addEventListener('input', render);
-  shapeLib.on('change', render);
-  shapeLib.init().then(render);
-  const fin = h('input', { type: 'file', multiple: true, accept: '.csh', hidden: true });
-  fin.addEventListener('change', async () => {
-    for (const f of [...(fin.files || [])]) { try { await importCshFile(f); } catch (e: any) { app.toast('تعذر قراءة ' + f.name + ': ' + (e?.message || ''), 5000); } }
-    fin.value = '';
-  });
-  return h('div', { class: 'cs-dock' },
-    h('div', { class: 'sub' }, t('Custom shapes (.csh)')),
-    h('div', { class: 'bd-btns' },
-      btn('', () => fin.click(), { icon: 'plus', title: 'Import .csh shapes', cls: 'ico' }),
-      setSel,
-      btn('', () => { if (setSel.value && confirm('حذف المجموعة «' + setSel.value + '»؟')) shapeLib.removeSet(setSel.value); }, { icon: 'trash', title: 'Delete set', cls: 'ico' }),
-      fin),
-    q, count, grid,
-    h('div', { class: 'hint' }, t('Custom shapes hint')),
-  );
-}
-void subsBox;
