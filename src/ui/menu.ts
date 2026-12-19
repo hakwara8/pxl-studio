@@ -6,7 +6,6 @@ import * as A from '../actions';
 import { booleanOp } from '../boolean';
 import { modal, row, num, color, check, btn } from './dom';
 import { pickFiles } from '../fileio';
-import { getSettings, saveSettings } from '../settings';
 
 const doc = () => app.doc;
 
@@ -88,8 +87,6 @@ const items = (): Item[][] => [
     { label: 'New…', fn: presetDialog, key: 'Ctrl+N' },
     { label: 'Open…', fn: () => A.openDialog('open'), key: 'Ctrl+O' },
     { label: 'Import…', fn: () => A.openDialog('import'), key: 'Ctrl+I' },
-    { label: 'Import Photoshop shapes (.csh)…', fn: () => A.importCshDialog() },
-    { label: 'Import EPS…', fn: () => A.importEpsDialog() },
     { sep: true },
     { label: 'Save', fn: () => A.saveDoc(false), key: 'Ctrl+S' },
     { label: 'Save as…', fn: () => A.saveDoc(true), key: 'Ctrl+Shift+S' },
@@ -157,27 +154,20 @@ const items = (): Item[][] => [
     { label: lang === 'ar' ? 'English' : 'العربية', fn: () => setLang(lang === 'ar' ? 'en' : 'ar') },
   ],
   [
-    { label: 'Settings…', fn: () => import('./settings').then(m => m.openSettings()), key: 'Ctrl+,' },
-    { sep: true },
     { label: 'Keyboard shortcuts', fn: shortcutsDialog },
     { label: 'About', fn: () => modal('About', h2('div', {}, h2('p', {}, 'نقش (Naqsh) — محرر فيكتور وصور احترافي.'), h2('p', {}, 'SVG · PNG · WebP · JPG · PDF · ICO · PSD · .pxl')), [{ label: 'Close', primary: true, fn: () => {} }]) },
   ],
 ];
 const TITLES = ['File', 'Edit', 'Object', 'Arrange', 'View', 'Help'];
 
-export async function toggleTheme() {
-  const cur = getSettings().theme;
-  const sysDark = matchMedia('(prefers-color-scheme: dark)').matches;
-  const effective = cur === 'system' ? (sysDark ? 'dark' : 'light') : cur;
-  const next = effective === 'dark' ? 'light' : 'dark';
-  await saveSettings({ theme: next });
+export function toggleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const next = cur === 'dark' ? 'light' : cur === 'light' ? '' : (matchMedia('(prefers-color-scheme: dark)').matches ? 'light' : 'dark');
+  if (next) document.documentElement.setAttribute('data-theme', next); else document.documentElement.removeAttribute('data-theme');
+  try { localStorage.setItem('pxl.theme', next); } catch { /* ignore */ }
   app.emit('theme');
 }
-(() => {
-  const th = getSettings().theme;
-  if (th === 'dark' || th === 'light') document.documentElement.setAttribute('data-theme', th);
-  else document.documentElement.removeAttribute('data-theme');
-})();
+(() => { try { const v = localStorage.getItem('pxl.theme'); if (v) document.documentElement.setAttribute('data-theme', v); } catch { /* ignore */ } })();
 
 export function buildMenu(): HTMLElement {
   const bar = h('div', { class: 'menubar' });

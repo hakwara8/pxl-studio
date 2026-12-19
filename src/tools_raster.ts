@@ -110,12 +110,11 @@ function paintTo(x: number, y: number, pr: number, pen: boolean) {
   const g = s.sl.getContext('2d')!;
   const tip = brushes.get(b.tip);
   const tint = tinted(tip, s.erase ? '#000000' : b.color, b.hardness);
-  // ABR computed tips already contain their ellipse/rotation in the mask
-  const aspect = tip.baked ? 1 : Math.max(0.05, b.roundness / 100);
+  const aspect = Math.max(0.05, b.roundness / 100);
   const last = s.last || { x: px, y: py };
   const L = Math.hypot(px - last.x, py - last.y);
   if (L > 0.5) s.dir = Math.atan2(py - last.y, px - last.x);
-  const base0 = ((tip.baked ? 0 : b.angle) * Math.PI) / 180 + (b.follow ? s.dir : 0);
+  const base0 = (b.angle * Math.PI) / 180 + (b.follow ? s.dir : 0);
   const step = Math.max(0.6, 2 * r * (b.spacing / 100));
   let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
   let pos = s.rem;

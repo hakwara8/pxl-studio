@@ -1,6 +1,4 @@
 import { Emitter, uid } from './util';
-import { parseAbr } from './abr';
-import { getSettings } from './settings';
 
 /** A brush tip: an alpha mask (white + transparency) that gets tinted with the paint color. */
 export interface Tip {
@@ -8,12 +6,8 @@ export interface Tip {
   mask: HTMLCanvasElement;
   /** the "round" tip is regenerated from the hardness setting */
   dynamic?: boolean;
-  /** mask already contains ABR angle/ellipse shape; stamping must not re-apply them */
-  baked?: boolean;
   invert?: boolean;
-  /** path of the source file inside the managed brush folder (for auto-load dedupe) */
-  source?: string;
-  def: { spacing: number; angle?: number; roundness?: number; follow?: boolean; scatter?: number; size?: number };
+  def: { spacing: number; angle?: number; roundness?: number; follow?: boolean; scatter?: number };
 }
 
 const SZ = 128, C = SZ / 2;
@@ -100,7 +94,7 @@ export function thumb(tip: Tip, px: number, hard = 70): HTMLCanvasElement {
 }
 
 /* ---------------- import ---------------- */
-export const BRUSH_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'gbr', 'abr'];
+export const BRUSH_EXT = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg', 'gbr'];
 export const extOf = (n: string) => (n.split('.').pop() || '').toLowerCase();
 
 function squareMask(w: number, h: number, draw: (g: CanvasRenderingContext2D, ox: number, oy: number, s: number) => void): HTMLCanvasElement {
@@ -164,73 +158,8 @@ export async function tipFromBlob(blob: Blob, fileName: string): Promise<{ mask:
   return { mask: toMask(c) };
 }
 
-/* ---------------- Photoshop .abr ---------------- */
-/** Downsample an ABR 8-bit alpha mask into a square white+alpha canvas (max 256px, aspect preserved). */
-function sampledMask(alpha: Uint8Array, w: number, h: number): HTMLCanvasElement {
-  const side = Math.min(256, Math.max(w, h));
-  const s = side / Math.max(w, h);
-  const dw = Math.max(1, Math.round(w * s)), dh = Math.max(1, Math.round(h * s));
-  const img = new ImageData(dw, dh);
-  const out = img.data;
-  for (let y = 0; y < dh; y++) {
-    const y0 = Math.floor((y * h) / dh), y1 = Math.max(y0 + 1, Math.floor(((y + 1) * h) / dh));
-    for (let x = 0; x < dw; x++) {
-      const x0 = Math.floor((x * w) / dw), x1 = Math.max(x0 + 1, Math.floor(((x + 1) * w) / dw));
-      let sum = 0, cnt = 0;
-      for (let yy = y0; yy < y1 && yy < h; yy++) {
-        const row = yy * w;
-        for (let xx = x0; xx < x1 && xx < w; xx++) { sum += alpha[row + xx]; cnt++; }
-      }
-      const o = (y * dw + x) * 4;
-      out[o] = out[o + 1] = out[o + 2] = 255;
-      out[o + 3] = cnt ? Math.round(sum / cnt) : 0;
-    }
-  }
-  const src = mk(dw, dh);
-  src.getContext('2d')!.putImageData(img, 0, 0);
-  const c = mk(side, side);
-  c.getContext('2d')!.drawImage(src, Math.round((side - dw) / 2), Math.round((side - dh) / 2));
-  return c;
-}
-
-const canvasToPng = (c: HTMLCanvasElement) => new Promise<Blob>((res, rej) =>
-  c.toBlob(b => (b ? res(b) : rej(new Error('canvas.toBlob failed'))), 'image/png'));
-
-async function maskFromPng(blob: Blob): Promise<HTMLCanvasElement> {
-  const im = await loadImg(blob);
-  const w = im.naturalWidth || im.width, h = im.naturalHeight || im.height;
-  return squareMask(w, h, (g, ox, oy, s) => g.drawImage(im, ox, oy, w * s, h * s));
-}
-
-function uniqueTipName(base: string, tips: Tip[]): string {
-  const stem = (base.trim() || 'Brush').slice(0, 60);
-  if (!tips.some(t => t.name === stem)) return stem;
-  for (let n = 2; n < 1000; n++) {
-    const cand = `${stem} (${n})`;
-    if (!tips.some(t => t.name === cand)) return cand;
-  }
-  return stem;
-}
-
-export interface AbrImportResult {
-  added: number;
-  skipped: number;
-  /** false when at least one new brush could not be written to IndexedDB */
-  persisted: boolean;
-  errors: string[];
-}
-
 /* ---------------- persistence (IndexedDB) ---------------- */
-interface Rec {
-  id: string; name: string; blob: Blob; file: string; invert: boolean;
-  spacing?: number; angle?: number; roundness?: number; size?: number;
-  /** blob is a white+alpha mask PNG (ABR import), not a source image passed through toMask() */
-  rawMask?: boolean;
-  /** mask already has angle/ellipse baked in (ABR computed brush) */
-  baked?: boolean;
-  /** path of the source file in AppData/brushes */
-  source?: string;
-}
+interface Rec { id: string; name: string; blob: Blob; file: string; invert: boolean; spacing?: number }
 const dbp = (): Promise<IDBDatabase> => new Promise((res, rej) => {
   const rq = indexedDB.open('pxl-brushes', 1);
   rq.onupgradeneeded = () => rq.result.createObjectStore('tips', { keyPath: 'id' });
@@ -256,116 +185,24 @@ class Library extends Emitter {
     })());
   }
   private async make(r: Rec): Promise<Tip> {
-    const def: Tip['def'] = { spacing: r.spacing ?? 20, angle: r.angle, roundness: r.roundness, size: r.size };
-    if (r.rawMask) {
-      const mask = await maskFromPng(r.blob);
-      return { id: r.id, name: r.name, user: true, mask, invert: r.invert, baked: r.baked, source: r.source, def };
-    }
     const { mask, spacing } = await tipFromBlob(r.blob, r.file);
-    return { id: r.id, name: r.name, user: true, mask, invert: r.invert, source: r.source, def: { ...def, spacing: r.spacing ?? spacing ?? 20 } };
-  }
-  /** paths of managed-folder files already represented in the library */
-  knownSources(): Set<string> {
-    const set = new Set<string>();
-    for (const t of this.tips) if (t.source) set.add(t.source);
-    return set;
-  }
-  /** Import Photoshop .abr brush files (sampled bitmaps + computed tips). Emits 'change'. */
-  async addAbr(files: File[], sources?: (string | undefined)[]): Promise<AbrImportResult> {
-    const out: AbrImportResult = { added: 0, skipped: 0, persisted: true, errors: [] };
-    const mode = getSettings().abrImportMode;
-    for (const [fi, f] of files.entries()) {
-      const source = sources?.[fi];
-      try {
-        const parsed = await parseAbr(await f.arrayBuffer(), f.name.replace(/\.[^.]+$/, ''), { computedMode: mode });
-        out.skipped += parsed.skipped.length;
-        for (const s of parsed.skipped) console.info(`ABR: skipped "${s.name}" (${s.reason})`);
-        for (const t of parsed.tips) {
-          try {
-            const mask = t.alpha && t.width && t.height
-              ? sampledMask(t.alpha, t.width, t.height)
-              : roundMask(t.hardness);
-            const blob = await canvasToPng(mask);
-            const id = 'u' + uid();
-            const name = uniqueTipName(t.name, this.tips);
-            const rec: Rec = {
-              id, name, blob, file: 'abr.png', invert: false, rawMask: true, baked: t.baked, source,
-              spacing: t.spacing, angle: t.angle, roundness: t.roundness, size: t.size,
-            };
-            this.tips.push({
-              id, name, user: true, mask, invert: false, baked: t.baked, source,
-              def: { spacing: t.spacing, angle: t.angle, roundness: t.roundness, size: t.size },
-            });
-            try { await dbDo('readwrite', s => s.put(rec)); }
-            catch (e) { out.persisted = false; console.warn('ABR: could not save brush to IndexedDB', e); }
-            out.added++;
-          } catch (e) {
-            console.error(`ABR: failed to convert brush "${t.name}"`, e);
-            out.skipped++;
-          }
-        }
-      } catch (e: any) {
-        console.error(`ABR: failed to parse "${f.name}"`, e);
-        out.errors.push(`${f.name}: ${e?.message || e}`);
-      }
-    }
-    if (out.added) this.emit('change');
-    return out;
+    return { id: r.id, name: r.name, user: true, mask, invert: r.invert, def: { spacing: r.spacing ?? spacing ?? 20 } };
   }
   /** Import brush files (also used for a whole folder). Returns how many were added. */
-  async add(files: File[], sources?: (string | undefined)[]): Promise<number> {
+  async add(files: File[]): Promise<number> {
     let n = 0;
-    const abrIdx = files.map((f, i) => (extOf(f.name) === 'abr' ? i : -1)).filter(i => i >= 0);
-    if (abrIdx.length) {
-      n += (await this.addAbr(abrIdx.map(i => files[i]), sources ? abrIdx.map(i => sources[i]) : undefined)).added;
-    }
-    for (const [fi, f] of files.entries()) {
-      const ext = extOf(f.name);
-      if (ext === 'abr' || !BRUSH_EXT.includes(ext)) continue;
-      const source = sources?.[fi];
+    for (const f of files) {
+      if (!BRUSH_EXT.includes(extOf(f.name))) continue;
       try {
         const info = await tipFromBlob(f, f.name);
-        const rec: Rec = { id: 'u' + uid(), name: (info.name || f.name.replace(/\.[^.]+$/, '')).slice(0, 40), blob: f, file: f.name, invert: false, spacing: info.spacing, source };
-        this.tips.push({ id: rec.id, name: rec.name, user: true, mask: info.mask, invert: false, source, def: { spacing: info.spacing ?? 20 } });
+        const rec: Rec = { id: 'u' + uid(), name: (info.name || f.name.replace(/\.[^.]+$/, '')).slice(0, 40), blob: f, file: f.name, invert: false, spacing: info.spacing };
+        this.tips.push({ id: rec.id, name: rec.name, user: true, mask: info.mask, invert: false, def: { spacing: info.spacing ?? 20 } });
         try { await dbDo('readwrite', s => s.put(rec)); } catch { /* not persisted */ }
         n++;
       } catch { /* unreadable file */ }
     }
     if (n) this.emit('change');
     return n;
-  }
-  /**
-   * Auto-load brush files placed manually in the managed folder.
-   * Files already imported (matched by source path) are skipped.
-   */
-  async addFromFolder(entries: { file: File; path: string }[]): Promise<AbrImportResult> {
-    const known = this.knownSources();
-    const fresh = entries.filter(e => !known.has(e.path));
-    const out: AbrImportResult = { added: 0, skipped: 0, persisted: true, errors: [] };
-    if (!fresh.length) return out;
-    const abr = fresh.filter(e => extOf(e.file.name) === 'abr');
-    if (abr.length) {
-      const r = await this.addAbr(abr.map(e => e.file), abr.map(e => e.path));
-      out.added += r.added; out.skipped += r.skipped; out.persisted &&= r.persisted; out.errors.push(...r.errors);
-    }
-    const others = fresh.filter(e => extOf(e.file.name) !== 'abr');
-    for (const e of others) {
-      const ext = extOf(e.file.name);
-      if (!BRUSH_EXT.includes(ext)) { out.skipped++; continue; }
-      try {
-        const info = await tipFromBlob(e.file, e.file.name);
-        const rec: Rec = { id: 'u' + uid(), name: (info.name || e.file.name.replace(/\.[^.]+$/, '')).slice(0, 40), blob: e.file, file: e.file.name, invert: false, spacing: info.spacing, source: e.path };
-        this.tips.push({ id: rec.id, name: rec.name, user: true, mask: info.mask, invert: false, source: e.path, def: { spacing: info.spacing ?? 20 } });
-        try { await dbDo('readwrite', s => s.put(rec)); }
-        catch (err) { out.persisted = false; console.warn('BRUSH: could not save folder brush to IndexedDB', err); }
-        out.added++;
-      } catch (err) {
-        console.warn(`BRUSH: could not load ${e.path}`, err);
-        out.skipped++;
-      }
-    }
-    if (out.added) this.emit('change');
-    return out;
   }
   async remove(id: string) {
     const i = this.tips.findIndex(t => t.id === id && t.user);

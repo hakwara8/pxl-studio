@@ -6,40 +6,11 @@
   "permissions": [
     "core:default",
     "dialog:default",
-    "store:default",
     "fs:default",
     "fs:allow-read-file",
     "fs:allow-write-file",
-    "fs:allow-read-dir",
-    "fs:allow-exists",
-    "fs:allow-mkdir",
-    "fs:allow-remove",
-    "fs:allow-app-read-recursive",
-    "fs:allow-app-write-recursive",
-    "fs:allow-app-meta-recursive",
-    "fs:scope-app-recursive",
     "fs:scope-appdata",
-    "fs:scope-appdata-recursive",
     "fs:scope-download",
-    "fs:scope-home",
-    "opener:default",
-    {
-      "identifier": "opener:allow-open-path",
-      "allow": [
-        { "path": "$APPDATA" },
-        { "path": "$APPDATA/**" }
-      ]
-    },
-    "shell:allow-execute",
-    "shell:allow-spawn",
-    {
-      "identifier": "shell:allow-execute",
-      "allow": [
-        { "name": "gswin64c", "cmd": "gswin64c", "args": true },
-        { "name": "gswin32c", "cmd": "gswin32c", "args": true },
-        { "name": "gs", "cmd": "gs", "args": true },
-        { "name": "exec-sh", "cmd": "sh", "args": true }
-      ]
-    }
+    "fs:scope-home"
   ]
 }
