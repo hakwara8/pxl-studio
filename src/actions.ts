@@ -15,7 +15,7 @@ import { brushes, BRUSH_EXT } from './brushes';
 import { getSettings, type CshImportMode } from './settings';
 import { copyToBrushDir, copyToFontDir, copyToOrnamentDir, copyToVectorDir, readBrushDirFiles, readFontDirFiles, readVectorDirFiles, readDirFile, removeStoredFile, writeManagedFile, getVectorDir, FONT_DIR_EXTS, VECTOR_DIR_EXTS } from './storage';
 import { addOrnament, loadOrnamentsFromDir, ignoreOrnamentSources } from './ornamentlib';
-import { convertEpsToSvg, detectGhostscript, ghostscriptInstallHint } from './eps';
+import { getEpsConverter, ghostscriptInstallHint } from './eps';
 import { isTauri } from './fileio';
 
 const doc = () => app.doc;
@@ -268,18 +268,21 @@ function importSvgText(svgText: string, name: string, mode: 'open' | 'import') {
   return r;
 }
 
-async function tempSvgPath(name: string): Promise<string> {
+async function tempSvgPath(name: string, ext = '.svg'): Promise<string> {
   const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   const safe = name.replace(/[^a-zA-Z0-9._-]+/g, '_') || 'vector';
+  const dir = await getVectorDir(); // AppData-scoped (Tauri fs scope) / virtual FS in browser
   if (isTauri()) {
     const P: any = await import('@tauri-apps/api/path');
-    return await P.join(await P.appCacheDir(), `naqsh-eps-${id}-${safe}.svg`);
+    return await P.join(dir, `.tmp-${id}-${safe}${ext}`);
   }
-  return `AppData/temp/${id}-${safe}.svg`;
+  return `${dir}/.tmp-${id}-${safe}${ext}`;
 }
 
 export interface EpsImportOpts extends ImportOpts {
   mode?: 'open' | 'import';
+  signal?: AbortSignal;
+  timeoutMs?: number;
 }
 
 export async function importEpsFiles(fs: File[], opts: EpsImportOpts = {}): Promise<{ imported: number; errors: string[] }> {
@@ -291,16 +294,20 @@ export async function importEpsFiles(fs: File[], opts: EpsImportOpts = {}): Prom
     out.errors.push(msg);
     return out;
   }
-  const gs = await detectGhostscript({ persist: true });
-  if (!gs) {
+
+  const converter = getEpsConverter();
+  const detected = await converter.detect({ persist: true });
+  if (!detected) {
     const msg = `تعذر تحويل EPS. تأكد من تثبيت Ghostscript. ${ghostscriptInstallHint()}`;
     if (!opts.silent) app.toast(msg, 7000);
     out.errors.push(msg);
     return out;
   }
+
   const sources = opts.copy === false ? fs.map((_, i) => opts.sources?.[i]) : await archiveFiles(fs, 'vectors');
   for (const [i, f] of fs.entries()) {
     const label = f.name || 'vector.eps';
+    let svgPath: string | null = null;
     try {
       // ensure original is in vector folder (required by flow)
       let srcPath = sources[i];
@@ -308,26 +315,33 @@ export async function importEpsFiles(fs: File[], opts: EpsImportOpts = {}): Prom
         const copied = await copyToVectorDir(f);
         srcPath = copied.path;
       }
-      // write a real temp EPS path for Ghostscript when source came from browser memory only
-      const epsPath = isTauri() ? srcPath : await tempSvgPath(label.replace(/\.eps$/i, '.eps'));
-      if (!isTauri()) await writeManagedFile(epsPath, await f.arrayBuffer());
-      const svgPath = await tempSvgPath(baseName(label) + '.svg');
-      const res = await convertEpsToSvg(epsPath, svgPath, gs.path);
-      if (!res.ok || !res.svgPath) {
-        throw new Error(res.error || 'EPS conversion failed');
+      // Temp SVG must be inside an AppData-scoped directory so plugin-fs can read it back.
+      svgPath = await tempSvgPath(baseName(label), '.svg');
+      const res = await converter.convert({
+        inputPath: srcPath,
+        outputSvgPath: svgPath,
+        originalName: label,
+        gsPath: detected.path,
+        timeoutMs: opts.timeoutMs ?? 45_000,
+        signal: opts.signal,
+      });
+      if (!res.ok) {
+        throw new Error(res.error.message || 'فشل تحويل EPS.');
       }
-      const svgFile = await readDirFile(res.svgPath, baseName(label) + '.svg');
-      const svgText = await svgFile.text();
-      if (!svgText.trim()) throw new Error('SVG output is empty');
-      importSvgText(svgText, baseName(label), opts.mode || 'import');
+      const svgText = res.svgText || '';
+      if (!svgText.trim()) throw new Error('Ghostscript produced an empty SVG file.');
+      const imported = importSvgText(svgText, baseName(label), opts.mode || 'import');
+      if (!imported.nodes.length) {
+        throw new Error('تم تحويل EPS لكن لم ينتج عنه أي عناصر فيكتور مدعومة.');
+      }
       out.imported++;
-      try { await removeStoredFile(res.svgPath); } catch { /* ignore */ }
-      if (!isTauri() && epsPath !== srcPath) { try { await removeStoredFile(epsPath); } catch { /* ignore */ } }
     } catch (e: any) {
       console.error('EPS import failed:', label, e);
       const msg = `${label}: ${e?.message || e}`;
       out.errors.push(msg);
-      if (!opts.silent) app.toast(`تعذر تحويل EPS (${label}). ${e?.message?.includes('Ghostscript') ? '' : 'تأكد من تثبيت Ghostscript.'}`.trim(), 7000);
+      if (!opts.silent) app.toast(`تعذر استيراد EPS (${label}): ${e?.message || e}`, 7000);
+    } finally {
+      if (svgPath) { try { await removeStoredFile(svgPath); } catch { /* ignore cleanup */ } }
     }
   }
   if (!opts.silent && out.imported) app.toast(`تم استيراد ${out.imported} ملف EPS ✓`);
