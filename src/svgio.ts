@@ -104,7 +104,7 @@ function nodeSVG(doc: Doc, cx: Ctx, n: PNode): string {
     const anchor = t.align === 'left' ? 'start' : t.align === 'center' ? 'middle' : 'end';
     const spans = L.lines.map((ln, i) => `<tspan x="0" y="${f(i * t.size * t.lh + (t.size * t.lh - t.size) / 2)}">${esc(ln) || ' '}</tspan>`).join('');
     const fill = paintAttr(cx, 'fill', n.fill, b), st = strokeAttr();
-    const rtl = /[֐-ࣿ]/.test(t.s);
+    const rtl = /[\u0590-\u08FF]/.test(t.s);
     el = `<text font-family="'${esc(t.font)}', sans-serif" font-size="${t.size}"${t.bold ? ' font-weight="700"' : ''}${t.italic ? ' font-style="italic"' : ''}${t.ls ? ` letter-spacing="${t.ls}"` : ''} text-anchor="${anchor}" dominant-baseline="text-before-edge"${rtl ? ' direction="rtl" unicode-bidi="plaintext"' : ' xml:space="preserve"'} style="white-space:pre"${fill}${st}${n.stroke.paint.type !== 'none' ? ' paint-order="stroke"' : ''}${common(flt)}>${spans}</text>`;
   } else if (n.type === 'image') {
     const im = n.image!;
@@ -328,9 +328,10 @@ export function importSVG(text: string): SvgImport {
   const parsed = new DOMParser().parseFromString(text, 'image/svg+xml');
   const root = parsed.documentElement;
   if (root.tagName.toLowerCase() !== 'svg' || parsed.querySelector('parsererror')) throw new Error('bad svg');
-  // mount hidden so computed styles (classes, inheritance) resolve
+  // mount off-screen so computed styles (classes, inheritance) resolve.
+  // IMPORTANT: never use visibility:hidden here, every imported node would inherit it and be created hidden.
   const holder = document.createElement('div');
-  holder.style.cssText = 'position:absolute;left:-99999px;top:0;width:0;height:0;overflow:hidden;visibility:hidden';
+  holder.style.cssText = 'position:absolute;left:-99999px;top:0;width:0;height:0;overflow:hidden;pointer-events:none';
   const svg = document.importNode(root, true) as unknown as SVGSVGElement;
   holder.appendChild(svg);
   document.body.appendChild(holder);
