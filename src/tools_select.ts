@@ -151,8 +151,12 @@ export const selectTool: ToolImpl = {
       }
       vp.ov.style.cursor = mode.items.length ? 'move' : 'default';
       if (e.shift) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
-      const b = mode.box0, s = vp.snapBox(mode.t, { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h });
-      dx += s.dx; dy += s.dy;
+      if (!e.ctrl) {
+        const b = mode.box0, s = vp.snapBox(mode.t, { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h });
+        dx += s.dx; dy += s.dy;
+      } else {
+        vp.snapLines = [];
+      }
       for (const it of mode.items) d.applyWorld(it.n, T(dx, dy), it.m0);
       d.changed();
     } else if (mode.k === 'resize') {

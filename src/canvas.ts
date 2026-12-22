@@ -204,7 +204,7 @@ export class Viewport extends Emitter {
       if (app.snap.guides) { xs.push(...d.guides.x); ys.push(...d.guides.y); }
       let c = 0;
       for (const n of d.root) {
-        if (ex.has(n.id) || !n.visible) continue;
+        if (ex.has(n.id) || !n.visible || n.locked) continue;
         if (++c > 300) break;
         const b = d.worldBox(n);
         xs.push(b.x, b.x + b.w / 2, b.x + b.w); ys.push(b.y, b.y + b.h / 2, b.y + b.h);
@@ -216,7 +216,7 @@ export class Viewport extends Emitter {
   snapBox(t: SnapT, b: Box, useGrid = true): { dx: number; dy: number } {
     this.snapLines = [];
     if (!app.snap.on) return { dx: 0, dy: 0 };
-    const thr = 7 / this.z;
+    const thr = 6 / this.z;
     let best = { dx: 0, dy: 0 }, bx = thr, by = thr, lx: number | undefined, ly: number | undefined;
     for (const v of [b.x, b.x + b.w / 2, b.x + b.w]) for (const s of t.xs) { const d = s - v; if (Math.abs(d) < bx) { bx = Math.abs(d); best.dx = d; lx = s; } }
     for (const v of [b.y, b.y + b.h / 2, b.y + b.h]) for (const s of t.ys) { const d = s - v; if (Math.abs(d) < by) { by = Math.abs(d); best.dy = d; ly = s; } }
