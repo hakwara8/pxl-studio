@@ -27,14 +27,15 @@ function rotHandle(vp: Viewport, f: Frame) {
   return { x: top.x + ux * 24, y: top.y + uy * 24, top };
 }
 export function hitHandle(vp: Viewport, f: Frame, sx: number, sy: number): HId | null {
-  const r = rotHandle(vp, f);
-  if (Math.hypot(sx - r.x, sy - r.y) <= 8) return 'rot';
   let best: HId | null = null, bd = 9;
   for (const k of Object.keys(HP)) {
     const p = fp(vp, f, HP[k][0], HP[k][1]), d = Math.max(Math.abs(p.x - sx), Math.abs(p.y - sy));
     if (d < bd) { bd = d; best = k as HId; }
   }
-  return best;
+  if (best) return best; // resize handles take priority
+  const r = rotHandle(vp, f);
+  if (Math.hypot(sx - r.x, sy - r.y) <= 10) return 'rot';
+  return null;
 }
 
 function chainOf(n: PNode): PNode[] {
@@ -59,7 +60,7 @@ function resolveTarget(leaf: PNode): PNode {
 type Mode =
   | { k: 'move'; sx: number; sy: number; items: { n: PNode; m0: M }[]; box0: Box; t: SnapT; moved: boolean; dup: boolean; only?: string }
   | { k: 'resize'; h: HId; f: Frame; items: { n: PNode; m0: M }[] }
-  | { k: 'rotate'; f: Frame; items: { n: PNode; m0: M }[]; c: { x: number; y: number }; a0: number }
+  | { k: 'rotate'; f: Frame; items: { n: PNode; m0: M }[]; c: { x: number; y: number }; a0: number; ang: number; cx: number; cy: number }
   | { k: 'marquee'; x0: number; y0: number; x1: number; y1: number; add: boolean }
   | null;
 
@@ -93,7 +94,7 @@ export const selectTool: ToolImpl = {
       const h = hitHandle(vp, f, e.sx, e.sy);
       if (h === 'rot') {
         const c = ap(f.M, f.b.x + f.b.w / 2, f.b.y + f.b.h / 2);
-        mode = { k: 'rotate', f, items: items(), c, a0: Math.atan2(e.y - c.y, e.x - c.x) };
+        mode = { k: 'rotate', f, items: items(), c, a0: Math.atan2(e.y - c.y, e.x - c.x), ang: 0, cx: e.sx, cy: e.sy };
         if (mode.items.length) vp.ov.style.cursor = CUR.rot;
         else mode = null;
         return;
@@ -180,7 +181,13 @@ export const selectTool: ToolImpl = {
       d.changed();
     } else if (mode.k === 'rotate') {
       let a = Math.atan2(e.y - mode.c.y, e.x - mode.c.x) - mode.a0;
-      if (e.shift) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
+      if (e.shift) {
+        const step = Math.PI / 12;
+        const sign = a < 0 ? -1 : 1;
+        a = sign * Math.round(Math.abs(a) / step + 1e-8) * step;
+      }
+      mode.ang = a;
+      mode.cx = e.sx; mode.cy = e.sy;
       const W = about(mode.c.x, mode.c.y, R(a));
       for (const it of mode.items) d.applyWorld(it.n, W, it.m0);
       vp.ov.style.cursor = CUR.rot;
@@ -263,6 +270,25 @@ export const selectTool: ToolImpl = {
         const p = fp(vp, f, HP[k][0], HP[k][1]);
         g.fillRect(p.x - 4, p.y - 4, 8, 8); g.strokeRect(p.x - 4 + 0.5, p.y - 4 + 0.5, 7, 7);
       }
+    }
+    if (mode && mode.k === 'rotate') {
+      const deg = Math.round((mode.ang * 180 / Math.PI) * 10) / 10;
+      const label = `${deg}°`;
+      g.save();
+      g.font = '12px sans-serif';
+      const padX = 6, padY = 4;
+      const tw = g.measureText(label).width;
+      const bw = tw + padX * 2, bh = 20;
+      const bx = mode.cx + 14, by = mode.cy - bh - 10;
+      g.fillStyle = 'rgba(0,0,0,.75)';
+      g.beginPath();
+      const rr = 4, x = bx, y = by, w = bw, h = bh;
+      g.moveTo(x + rr, y); g.arcTo(x + w, y, x + w, y + h, rr); g.arcTo(x + w, y + h, x, y + h, rr); g.arcTo(x, y + h, x, y, rr); g.arcTo(x, y, x + w, y, rr); g.closePath();
+      g.fill();
+      g.fillStyle = '#fff';
+      g.textBaseline = 'middle';
+      g.fillText(label, bx + padX, by + bh / 2);
+      g.restore();
     }
     if (mode && mode.k === 'marquee') {
       const a = vp.toScreen(Math.min(mode.x0, mode.x1), Math.min(mode.y0, mode.y1)), b = vp.toScreen(Math.max(mode.x0, mode.x1), Math.max(mode.y0, mode.y1));
