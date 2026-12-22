@@ -1,10 +1,11 @@
 import { chromium } from 'playwright-core';
 
 const URL = process.env.PXL_URL || 'http://localhost:4173/';
+const CHROME = process.env.CHROME || (process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : '/usr/bin/google-chrome');
 const errors = [];
 const logs = [];
 
-const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ['--no-sandbox'] });
 const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 page.on('console', m => { if (m.type() === 'error') errors.push(m.text() + ' @ ' + JSON.stringify(m.location())); else logs.push(`[${m.type()}] ${m.text()}`); });
 page.on('pageerror', e => errors.push('pageerror: ' + e.message));

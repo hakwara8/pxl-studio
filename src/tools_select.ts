@@ -64,8 +64,11 @@ type Mode =
   | null;
 
 let mode: Mode = null;
-const items = () => app.doc.topmost(app.doc.sel).map(n => ({ n, m0: [...n.m] as M }));
+const movable = () => app.doc.topmost(app.doc.sel).filter(n => !n.locked && n.visible);
+const items = () => movable().map(n => ({ n, m0: [...n.m] as M }));
 const vpOf = () => app.vp;
+const pointInBox = (b: Box, x: number, y: number) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h;
+const restoreItems = (m: { items: { n: PNode; m0: M }[] }) => { for (const it of m.items) it.n.m = [...it.m0] as M; };
 
 export const selectTool: ToolImpl = {
   cursor: 'default',
@@ -77,7 +80,11 @@ export const selectTool: ToolImpl = {
       const h = hitHandle(vp, f, e.sx, e.sy);
       if (h) c = CUR[h];
     }
-    if (c === 'default' && hitDeep(app.doc.root, e.x, e.y, 5 / vp.z)) c = 'move';
+    if (c === 'default') {
+      const leaf = hitDeep(app.doc.root, e.x, e.y, 5 / vp.z);
+      const sb = app.doc.selBox();
+      if (leaf || (sb && app.doc.sel.length && pointInBox(sb, e.x, e.y))) c = 'move';
+    }
     vp.ov.style.cursor = c;
   },
   down(e) {
@@ -87,9 +94,17 @@ export const selectTool: ToolImpl = {
       if (h === 'rot') {
         const c = ap(f.M, f.b.x + f.b.w / 2, f.b.y + f.b.h / 2);
         mode = { k: 'rotate', f, items: items(), c, a0: Math.atan2(e.y - c.y, e.x - c.x) };
+        if (mode.items.length) vp.ov.style.cursor = CUR.rot;
+        else mode = null;
         return;
       }
-      if (h) { mode = { k: 'resize', h, f, items: items() }; return; }
+      if (h) {
+        const its = items();
+        if (!its.length) { mode = null; return; }
+        mode = { k: 'resize', h, f, items: its };
+        vp.ov.style.cursor = CUR[h];
+        return;
+      }
     }
     const leaf = hitDeep(d.root, e.x, e.y, 5 / vp.z);
     if (leaf) {
@@ -104,7 +119,21 @@ export const selectTool: ToolImpl = {
       } else if (!inSel || e.ctrl) d.select([target.id]);
       else if (d.sel.length > 1) only = target.id;
       const ex = new Set(d.topmost(d.sel).map(n => n.id));
-      mode = { k: 'move', sx: e.x, sy: e.y, items: items(), box0: d.selBox()!, t: vp.targets(ex), moved: false, dup: false, only };
+      const box0 = d.selBox();
+      if (!box0) { mode = null; return; }
+      const its = items();
+      if (!its.length) { mode = null; return; }
+      mode = { k: 'move', sx: e.x, sy: e.y, items: its, box0, t: vp.targets(ex), moved: false, dup: false, only };
+      return;
+    }
+    // RC1 fix: allow dragging an already-selected object by clicking inside its selection bbox
+    // (e.g. hollow/stroke-only interior, or gaps inside a selected group) without requiring a hit on paint.
+    const selBox = d.selBox();
+    if (selBox && d.sel.length && pointInBox(selBox, e.x, e.y)) {
+      const its = items();
+      if (!its.length) { mode = null; return; }
+      const ex = new Set(d.topmost(d.sel).map(n => n.id));
+      mode = { k: 'move', sx: e.x, sy: e.y, items: its, box0: selBox, t: vp.targets(ex), moved: false, dup: false };
       return;
     }
     if (!e.shift) d.select([]);
@@ -120,6 +149,7 @@ export const selectTool: ToolImpl = {
         mode.moved = true;
         if (e.alt && !mode.dup) { d.duplicate(d.sel, 0); mode.items = items(); mode.dup = true; }
       }
+      vp.ov.style.cursor = mode.items.length ? 'move' : 'default';
       if (e.shift) { if (Math.abs(dx) > Math.abs(dy)) dy = 0; else dx = 0; }
       const b = mode.box0, s = vp.snapBox(mode.t, { x: b.x + dx, y: b.y + dy, w: b.w, h: b.h });
       dx += s.dx; dy += s.dy;
@@ -142,12 +172,14 @@ export const selectTool: ToolImpl = {
       sx = fix(sx); sy = fix(sy);
       const W = mul(f.M, mul(T(ax, ay), mul(S(sx, sy), mul(T(-ax, -ay), inv0))));
       for (const it of mode.items) d.applyWorld(it.n, W, it.m0);
+      vp.ov.style.cursor = CUR[h];
       d.changed();
     } else if (mode.k === 'rotate') {
       let a = Math.atan2(e.y - mode.c.y, e.x - mode.c.x) - mode.a0;
       if (e.shift) a = Math.round(a / (Math.PI / 12)) * (Math.PI / 12);
       const W = about(mode.c.x, mode.c.y, R(a));
       for (const it of mode.items) d.applyWorld(it.n, W, it.m0);
+      vp.ov.style.cursor = CUR.rot;
       d.changed();
     } else if (mode.k === 'marquee') { mode.x1 = e.x; mode.y1 = e.y; }
   },
@@ -157,6 +189,7 @@ export const selectTool: ToolImpl = {
     if (!mode) return;
     const m = mode;
     mode = null;
+    vp.updateCursor();
     if (m.k === 'move') {
       if (m.moved) d.commit();
       else if (m.only) d.select([m.only]);
@@ -183,11 +216,30 @@ export const selectTool: ToolImpl = {
   },
   key(e) {
     const d = app.doc;
-    if (e.key === 'Escape') { d.select([]); return true; }
+    if (e.key === 'Escape') {
+      if (mode && (mode.k === 'move' || mode.k === 'resize' || mode.k === 'rotate')) {
+        restoreItems(mode);
+        d.changed();
+        vpOf().snapLines = [];
+        mode = null;
+        vpOf().updateCursor();
+        return true;
+      }
+      if (mode && mode.k === 'marquee') {
+        vpOf().snapLines = [];
+        mode = null;
+        vpOf().updateCursor();
+        return true;
+      }
+      d.select([]);
+      return true;
+    }
     if (!d.sel.length) return false;
     if (e.key.startsWith('Arrow')) {
       const k = e.shiftKey ? 10 : 1, dx = e.key === 'ArrowLeft' ? -k : e.key === 'ArrowRight' ? k : 0, dy = e.key === 'ArrowUp' ? -k : e.key === 'ArrowDown' ? k : 0;
-      for (const n of d.topmost(d.sel)) d.applyWorld(n, T(dx, dy), n.m);
+      const ns = movable();
+      if (!ns.length) return false;
+      for (const n of ns) d.applyWorld(n, T(dx, dy), n.m);
       d.commit();
       return true;
     }
