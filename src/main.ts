@@ -136,6 +136,11 @@ window.addEventListener('keydown', e => {
     if (k === '0') { e.preventDefault(); vp.setZoom(1); return; }
     if (k === '1') { e.preventDefault(); vp.fit(); return; }
     if (k === ',') { e.preventDefault(); import('./ui/settings').then(m => m.openSettings()); return; }
+    if (e.altKey && k === 'arrowright') { e.preventDefault(); app.doc.rotate90CW(); return; }
+    if (e.altKey && k === 'arrowleft') { e.preventDefault(); app.doc.rotate90CCW(); return; }
+    if (e.altKey && k === 'arrowdown') { e.preventDefault(); app.doc.rotate180(); return; }
+    if (e.shiftKey && k === 'h') { e.preventDefault(); app.doc.flip('h'); return; }
+    if (e.shiftKey && k === 'f') { e.preventDefault(); app.doc.flip('v'); return; }
     return;
   }
   if (k === ']') { if (app.doc.sel.length) { app.doc.arrange(app.doc.sel, e.shiftKey ? 'up' : 'front'); app.doc.commit(); } return; }

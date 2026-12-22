@@ -21,7 +21,7 @@ export class App extends Emitter {
   wand = { tol: 32, contiguous: true };
   remove = { tol: 40, soft: 20, key: '#ffffff' };
   shape = { n: 5, inner: 0.45, r: 0 };
-  snap = { on: true, grid: false, size: 20, guides: true };
+  snap = { on: true, grid: false, size: 10, guides: true };
   show = { grid: false, rulers: true, guides: true };
   clip: PNode[] | null = null;
   /** magic-wand selection (pixel mask in image coordinates) */

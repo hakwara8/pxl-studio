@@ -322,21 +322,26 @@ export class Doc extends Emitter {
     this.changed();
   }
   flip(axis: 'h' | 'v') {
-    const ns = this.topmost(this.sel), b = this.selBox(ns);
-    if (!b) return;
+    const ns = this.topmost(this.sel).filter(n => !n.locked && n.visible);
+    const b = this.selBox(ns);
+    if (!b || !ns.length) return;
     const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
     const F: M = axis === 'h' ? [-1, 0, 0, 1, 2 * cx, 0] : [1, 0, 0, -1, 0, 2 * cy];
     ns.forEach(n => this.applyWorld(n, F, n.m));
     this.commit();
   }
   rotateSel(deg: number) {
-    const ns = this.topmost(this.sel), b = this.selBox(ns);
-    if (!b) return;
+    const ns = this.topmost(this.sel).filter(n => !n.locked && n.visible);
+    const b = this.selBox(ns);
+    if (!b || !ns.length) return;
     const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
     const Rm: M = [c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy];
     ns.forEach(n => this.applyWorld(n, Rm, n.m));
     this.commit();
   }
+  rotate90CW() { this.rotateSel(90); }
+  rotate90CCW() { this.rotateSel(-90); }
+  rotate180() { this.rotateSel(180); }
   /** nodes to pasteboard form (world matrices baked) */
   exportNodes(ids: string[]): PNode[] {
     return this.topmost(ids).map(n => { const c = deepClone(n); c.m = this.worldM(n.id); return c; });

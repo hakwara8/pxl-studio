@@ -135,7 +135,8 @@ const items = (): Item[][] => [
     { label: 'Align top', fn: () => doc().align('t') }, { label: 'Align middle', fn: () => doc().align('cy') }, { label: 'Align bottom', fn: () => doc().align('b') },
     { sep: true },
     { label: 'Distribute horizontally', fn: () => doc().distribute('h') }, { label: 'Distribute vertically', fn: () => doc().distribute('v') },
-    { label: 'Flip horizontal', fn: () => doc().flip('h') }, { label: 'Flip vertical', fn: () => doc().flip('v') }, { label: 'Rotate 90°', fn: () => doc().rotateSel(90) },
+    { label: 'Flip horizontal', fn: () => doc().flip('h'), key: 'Ctrl+Shift+H' }, { label: 'Flip vertical', fn: () => doc().flip('v'), key: 'Ctrl+Shift+F' },
+    { label: 'Rotate 90° CW', fn: () => doc().rotate90CW(), key: 'Ctrl+Alt+→' }, { label: 'Rotate 90° CCW', fn: () => doc().rotate90CCW(), key: 'Ctrl+Alt+←' }, { label: 'Rotate 180°', fn: () => doc().rotate180(), key: 'Ctrl+Alt+↓' },
   ],
   [
     { label: 'Zoom in', fn: () => app.vp.zoomAt(1.25), key: 'Ctrl+=' },

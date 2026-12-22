@@ -27,7 +27,7 @@ const AR: Record<string, string> = {
   Union: 'دمج', Subtract: 'طرح', Intersect: 'تقاطع', Exclude: 'استثناء',
   'Bring to front': 'إحضار للأمام', 'Bring forward': 'تقديم', 'Send backward': 'تأخير', 'Send to back': 'إرسال للخلف',
   'Align left': 'محاذاة لليسار', 'Align center': 'توسيط أفقي', 'Align right': 'محاذاة لليمين', 'Align top': 'محاذاة للأعلى', 'Align middle': 'توسيط عمودي', 'Align bottom': 'محاذاة للأسفل',
-  'Distribute horizontally': 'توزيع أفقي', 'Distribute vertically': 'توزيع عمودي', 'Flip horizontal': 'قلب أفقي', 'Flip vertical': 'قلب عمودي', 'Rotate 90°': 'تدوير 90°',
+  'Distribute horizontally': 'توزيع أفقي', 'Distribute vertically': 'توزيع عمودي', 'Flip horizontal': 'قلب أفقي', 'Flip vertical': 'قلب عمودي', 'Rotate 90° CW': 'تدوير 90° مع الساعة', 'Rotate 90° CCW': 'تدوير 90° عكس الساعة', 'Rotate 180°': 'تدوير 180°', 'Rotate 90°': 'تدوير 90°',
   'Zoom in': 'تكبير', 'Zoom out': 'تصغير', 'Fit to window': 'ملاءمة النافذة', 'Actual size (100%)': 'الحجم الفعلي (100%)', 'Zoom to selection': 'تكبير للتحديد',
   'Show grid': 'إظهار الشبكة', 'Snap to objects': 'التقاط بالكائنات', 'Snap to grid': 'التقاط بالشبكة', 'Show rulers': 'إظهار المساطر', 'Clear guides': 'مسح الدلائل', 'Dark / light theme': 'وضع داكن / فاتح', Language: 'اللغة',
   'Keyboard shortcuts': 'اختصارات لوحة المفاتيح', About: 'حول البرنامج',

@@ -117,7 +117,11 @@ function transformSection() {
     row('Width', Wc, h('label', { class: 'l2' }, t('Height')), Hc),
     row('Rotation', rot, lk),
     row(null,
-      btn('', () => doc().flip('h'), { icon: 'plus', title: 'Flip horizontal', raw: true, cls: 'ico' }),
+      btn('⇋', () => doc().flip('h'), { title: t('Flip horizontal'), raw: true, cls: 'ico' }),
+      btn('⇅', () => doc().flip('v'), { title: t('Flip vertical'), raw: true, cls: 'ico' }),
+      btn('⟳', () => doc().rotate90CW(), { title: t('Rotate 90° CW'), raw: true, cls: 'ico' }),
+      btn('⟲', () => doc().rotate90CCW(), { title: t('Rotate 90° CCW'), raw: true, cls: 'ico' }),
+      btn('180°', () => doc().rotate180(), { title: t('Rotate 180°'), raw: true, cls: 'ico sm' }),
     ),
   ], { id: 'transform' });
 }
@@ -146,7 +150,7 @@ function alignSection() {
     row(null, b('Align left', () => d().align('l'), '⇤'), b('Align center', () => d().align('cx'), '↔'), b('Align right', () => d().align('r'), '⇥'),
       b('Align top', () => d().align('t'), '⤒'), b('Align middle', () => d().align('cy'), '↕'), b('Align bottom', () => d().align('b'), '⤓')),
     row(null, b('Distribute horizontally', () => d().distribute('h'), '⇹'), b('Distribute vertically', () => d().distribute('v'), '⇳'),
-      b('Flip horizontal', () => d().flip('h'), '⇋'), b('Flip vertical', () => d().flip('v'), '⇅'), b('Rotate 90°', () => d().rotateSel(90), '⟳')),
+      b('Flip horizontal', () => d().flip('h'), '⇋'), b('Flip vertical', () => d().flip('v'), '⇅'), b('Rotate 90° CW', () => d().rotate90CW(), '⟳'), b('Rotate 90° CCW', () => d().rotate90CCW(), '⟲'), b('Rotate 180°', () => d().rotate180(), '180')),
   ], { id: 'align', open: false });
 }
 
