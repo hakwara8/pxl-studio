@@ -1,3 +1,5 @@
+mod ghostscript;
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -6,6 +8,11 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
+        .invoke_handler(tauri::generate_handler![
+            ghostscript::ghostscript_detect,
+            ghostscript::ghostscript_convert_eps,
+            ghostscript::ghostscript_cancel
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Naqsh");
 }

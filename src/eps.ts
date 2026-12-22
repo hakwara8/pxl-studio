@@ -17,6 +17,13 @@ export type EpsConvertErrorCode =
   | 'OUTPUT_INVALID_SVG'
   | 'UNKNOWN';
 
+export type GhostscriptDetectStatus =
+  | 'FOUND'
+  | 'NOT_INSTALLED'
+  | 'FOUND_BUT_EXECUTION_DENIED'
+  | 'FOUND_BUT_FAILED_TO_START'
+  | 'FOUND_BUT_VERSION_PROBE_FAILED';
+
 export interface EpsConvertError {
   code: EpsConvertErrorCode;
   message: string;
@@ -28,11 +35,18 @@ export interface GhostscriptInfo {
   source: 'settings' | 'path' | 'common';
 }
 
+export interface GhostscriptDetectionResult extends GhostscriptInfo {
+  found: boolean;
+  status: GhostscriptDetectStatus;
+  message: string;
+  version?: string;
+}
+
 export interface EpsConvertRequest {
   inputPath: string;
   outputSvgPath: string;
   originalName?: string;
-  gsPath?: string;
+  gsPath?: string; // ignored for security; Rust resolves validated executable
   timeoutMs?: number;
   signal?: AbortSignal;
 }
@@ -60,6 +74,7 @@ export type EpsConvertResult = EpsConvertSuccess | EpsConvertFailure;
 export interface EpsConverter {
   readonly id: EpsConverterEngineId;
   detect(opts?: { persist?: boolean }): Promise<GhostscriptInfo | null>;
+  detectDetailed?(opts?: { persist?: boolean }): Promise<GhostscriptDetectionResult>;
   convert(req: EpsConvertRequest): Promise<EpsConvertResult>;
 }
 
@@ -71,186 +86,84 @@ export interface LegacyEpsConvertResult {
   gsPath?: string;
 }
 
-const WIN_CANDIDATES = [
-  'C:\\Program Files\\gs\\gs10.04.0\\bin\\gswin64c.exe',
-  'C:\\Program Files\\gs\\gs10.03.1\\bin\\gswin64c.exe',
-  'C:\\Program Files\\gs\\gs10.03.0\\bin\\gswin64c.exe',
-  'C:\\Program Files\\gs\\gs10.02.1\\bin\\gswin64c.exe',
-  'C:\\Program Files (x86)\\gs\\gs9.56.1\\bin\\gswin32c.exe',
-];
-
 const DEFAULT_TIMEOUT_MS = 45_000;
-const GS_ARGS_PREFIX = ['-dSAFER', '-dBATCH', '-dNOPAUSE', '-sDEVICE=svg'] as const;
-
-function isWin(): boolean {
-  return /windows/i.test((navigator as any).userAgent || '') || (navigator as any).platform?.toLowerCase?.().includes('win');
-}
 
 function err(code: EpsConvertErrorCode, message: string, cause?: unknown): EpsConvertError {
   return { code, message, cause };
 }
 
-function permissionDeniedMessage(program: string, e: unknown): string {
-  const msg = e instanceof Error ? e.message : String(e ?? 'unknown error');
-  const hint = /not allowed|scope|permission|forbidden|denied/i.test(msg)
-    ? ' (Tauri shell permission denied for this command/path)'
-    : '';
-  return `${program}: ${msg}${hint}`;
+function isWin(): boolean {
+  return /windows/i.test((navigator as any).userAgent || '') || (navigator as any).platform?.toLowerCase?.().includes('win');
 }
 
-function isPermissionError(e: unknown): boolean {
-  const msg = e instanceof Error ? e.message : String(e ?? '');
-  return /not allowed|scope|permission|forbidden|denied/i.test(msg);
+function normalizeSource(v: unknown): 'path' | 'common' {
+  return v === 'path' ? 'path' : 'common';
 }
 
-async function fsPlugin(): Promise<any> {
-  return await import('@tauri-apps/plugin-fs');
-}
-
-async function exists(path: string): Promise<boolean> {
-  if (!isTauri()) return false;
-  try { return await (await fsPlugin()).exists(path); } catch { return false; }
-}
-
-function commandCandidates(program: string): string[] {
-  const out: string[] = [];
-  const push = (v: string) => { const s = (v || '').trim(); if (s && !out.includes(s)) out.push(s); };
-  push(program);
-  const base = (program || '').split(/[\\/]/).pop()?.toLowerCase() || '';
-  const name = base.replace(/\.exe$/i, '');
-  // Tauri shell scope commonly allows command names (e.g. gswin64c) rather than arbitrary absolute paths.
-  if (name === 'gswin64c' || name === 'gswin32c' || name === 'gs') push(name);
-  if (isWin() && name === 'gs') { push('gswin64c'); push('gswin32c'); }
-  return out;
-}
-
-async function runCommand(program: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string; program: string }> {
-  const mod = '@tauri-apps/plugin-shell';
-  const shell: any = await import(/* @vite-ignore */ mod);
-  const candidates = commandCandidates(program);
-  let lastErr: unknown = null;
-  for (const candidate of candidates) {
-    try {
-      const cmd = shell.Command.create(candidate, args);
-      const out = await cmd.execute();
-      return { code: out.code ?? -1, stdout: out.stdout || '', stderr: out.stderr || '', program: candidate };
-    } catch (e: any) {
-      lastErr = e;
-      // Try next candidate (full path may be denied by scope; basename may be missing from PATH).
-    }
-  }
-  throw new Error(permissionDeniedMessage(program, lastErr));
-}
-
-async function runCommandWithControl(program: string, args: string[], opts: { timeoutMs: number; signal?: AbortSignal }): Promise<{
-  code: number | null; stdout: string; stderr: string; program: string; timedOut: boolean; canceled: boolean;
-}> {
-  if (opts.signal?.aborted) return { code: null, stdout: '', stderr: 'Canceled before start', program, timedOut: false, canceled: true };
-  const mod = '@tauri-apps/plugin-shell';
-  const shell: any = await import(/* @vite-ignore */ mod);
-  const candidates = commandCandidates(program);
-  let lastErr: unknown = null;
-
-  for (const candidate of candidates) {
-    try {
-      const cmd = shell.Command.create(candidate, args);
-      let stdout = '';
-      let stderr = '';
-      cmd.stdout?.on?.('data', (line: string) => { stdout += String(line ?? ''); });
-      cmd.stderr?.on?.('data', (line: string) => { stderr += String(line ?? ''); });
-
-      const child = await cmd.spawn();
-      let settled = false;
-      let timedOut = false;
-      let canceled = false;
-
-      const outcome = await new Promise<{ code: number | null; error?: string }>((resolve) => {
-        const finish = (v: { code: number | null; error?: string }) => { if (settled) return; settled = true; resolve(v); };
-        const kill = async () => { try { await child.kill(); } catch { /* ignore */ } };
-        const timer = setTimeout(async () => { timedOut = true; await kill(); finish({ code: null, error: 'timeout' }); }, Math.max(1, opts.timeoutMs));
-        const onAbort = async () => { canceled = true; await kill(); finish({ code: null, error: 'canceled' }); };
-        if (opts.signal) {
-          if (opts.signal.aborted) { void onAbort(); return; }
-          opts.signal.addEventListener('abort', onAbort, { once: true });
-        }
-        cmd.once('close', (data: any) => { clearTimeout(timer); opts.signal?.removeEventListener('abort', onAbort); finish({ code: data?.code ?? -1 }); });
-        cmd.once('error', (error: any) => { clearTimeout(timer); opts.signal?.removeEventListener('abort', onAbort); finish({ code: null, error: String(error ?? 'command error') }); });
-      });
-
-      if (timedOut) return { code: outcome.code, stdout, stderr, program: candidate, timedOut: true, canceled: false };
-      if (canceled) return { code: outcome.code, stdout, stderr, program: candidate, timedOut: false, canceled: true };
-      if (outcome.error && outcome.code === null && !timedOut && !canceled) {
-        // Real spawn/runtime error; may be permission/path issue, try next candidate.
-        lastErr = new Error(outcome.error);
-        continue;
-      }
-      return { code: outcome.code, stdout, stderr, program: candidate, timedOut: false, canceled: false };
-    } catch (e: any) {
-      lastErr = e;
-      // try next candidate
-    }
-  }
-  throw new Error(permissionDeniedMessage(program, lastErr));
-}
-
-async function canRun(program: string): Promise<boolean> {
-  try {
-    const out = await runCommand(program, ['--version']);
-    const text = `${out.stdout}\n${out.stderr}`;
-    return out.code === 0 || /ghostscript|gs/i.test(text);
-  } catch {
-    return false;
+function normalizeDetectStatus(v: unknown): GhostscriptDetectStatus {
+  switch (v) {
+    case 'FOUND':
+    case 'NOT_INSTALLED':
+    case 'FOUND_BUT_EXECUTION_DENIED':
+    case 'FOUND_BUT_FAILED_TO_START':
+    case 'FOUND_BUT_VERSION_PROBE_FAILED':
+      return v;
+    default:
+      return 'NOT_INSTALLED';
   }
 }
 
-async function findInCommonLocations(): Promise<string | null> {
-  if (!isTauri()) return null;
-  if (isWin()) {
-    for (const p of WIN_CANDIDATES) {
-      if (await exists(p)) return p;
-    }
-    try {
-      const fs = await fsPlugin();
-      const roots = ['C:\\Program Files\\gs', 'C:\\Program Files (x86)\\gs'];
-      for (const root of roots) {
-        if (!(await fs.exists(root))) continue;
-        const entries = await fs.readDir(root);
-        const dirs = entries.filter((e: any) => e.isDirectory).map((e: any) => e.name).sort().reverse();
-        for (const dir of dirs) {
-          for (const exe of ['bin\\gswin64c.exe', 'bin\\gswin32c.exe']) {
-            const p = `${root}\\${dir}\\${exe}`;
-            if (await fs.exists(p)) return p;
-          }
-        }
-      }
-    } catch { /* ignore */ }
-    return null;
+function statusToConvertCode(status: unknown): EpsConvertErrorCode {
+  switch (status) {
+    case 'NOT_INSTALLED': return 'ENGINE_NOT_FOUND';
+    case 'FOUND_BUT_EXECUTION_DENIED': return 'ENGINE_PERMISSION_DENIED';
+    case 'FOUND_BUT_FAILED_TO_START':
+    case 'FOUND_BUT_VERSION_PROBE_FAILED': return 'CONVERSION_FAILED';
+    case 'TIMEOUT': return 'CONVERSION_TIMEOUT';
+    case 'CANCELED': return 'CONVERSION_CANCELED';
+    case 'OUTPUT_MISSING': return 'OUTPUT_MISSING';
+    case 'OUTPUT_NOT_READABLE': return 'OUTPUT_NOT_READABLE';
+    case 'OUTPUT_EMPTY': return 'OUTPUT_EMPTY';
+    case 'OUTPUT_INVALID_SVG': return 'OUTPUT_INVALID_SVG';
+    case 'CONVERSION_FAILED': return 'CONVERSION_FAILED';
+    default: return 'UNKNOWN';
   }
-  for (const p of ['/usr/bin/gs', '/usr/local/bin/gs', '/opt/homebrew/bin/gs']) {
-    if (await exists(p)) return p;
-  }
-  return null;
 }
 
-function basicLooksLikeSvg(text: string): boolean {
-  return /<svg[\s>]/i.test(text);
+async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+  const mod: any = await import('@tauri-apps/api/core');
+  if (typeof mod.invoke !== 'function') throw new Error('Tauri invoke API unavailable');
+  return await mod.invoke(cmd, args);
 }
 
-function decodeText(data: unknown): string {
-  if (typeof data === 'string') return data;
-  const bytes = data instanceof Uint8Array ? data : new Uint8Array((data as ArrayBuffer) || []);
-  return new TextDecoder('utf-8').decode(bytes);
-}
+type RustDetection = {
+  found: boolean;
+  path?: string | null;
+  source?: string | null;
+  status: string;
+  message: string;
+  version?: string | null;
+};
+
+type RustConvert = {
+  ok: boolean;
+  status: string;
+  message: string;
+  engine_path?: string | null;
+  svg_path?: string | null;
+  svg_text?: string | null;
+  exit_code?: number | null;
+  stdout?: string | null;
+  stderr?: string | null;
+  timed_out?: boolean;
+  canceled?: boolean;
+};
 
 export interface GhostscriptConverterDeps {
   isTauri: () => boolean;
   getSettings: () => { gsPath?: string };
   saveSettings: (patch: { gsPath?: string }) => Promise<void>;
-  exists: (path: string) => Promise<boolean>;
-  readTextFile: (path: string) => Promise<string>;
-  run: (program: string, args: string[], opts: { timeoutMs: number; signal?: AbortSignal }) => Promise<{ code: number | null; stdout: string; stderr: string; program: string; timedOut: boolean; canceled: boolean }>;
-  canRun: (program: string) => Promise<boolean>;
-  findInCommonLocations: () => Promise<string | null>;
+  invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 }
 
 export class GhostscriptEpsConverter implements EpsConverter {
@@ -262,96 +175,135 @@ export class GhostscriptEpsConverter implements EpsConverter {
       isTauri,
       getSettings: () => getSettings() as any,
       saveSettings: async (patch) => { await saveSettings(patch as any); },
-      exists,
-      readTextFile: async (path) => decodeText(await (await fsPlugin()).readFile(path)),
-      run: runCommandWithControl,
-      canRun,
-      findInCommonLocations,
+      invoke: tauriInvoke,
       ...deps,
     };
   }
 
+  async detectDetailed(opts: { persist?: boolean } = {}): Promise<GhostscriptDetectionResult> {
+    if (!this.deps.isTauri()) {
+      return {
+        found: false,
+        path: '',
+        source: 'path',
+        status: 'NOT_INSTALLED',
+        message: 'EPS import requires the desktop app (Tauri) with Ghostscript installed.',
+      };
+    }
+    try {
+      const r = await this.deps.invoke<RustDetection>('ghostscript_detect');
+      const status = normalizeDetectStatus(r?.status);
+      const found = !!r?.found && status === 'FOUND' && !!r?.path;
+      const source = normalizeSource(r?.source);
+      const path = (r?.path || '').trim();
+      const info: GhostscriptDetectionResult = {
+        found,
+        path,
+        source,
+        status: found ? 'FOUND' : status,
+        message: (r?.message || (found ? 'Ghostscript detected' : 'Ghostscript was not found.')).trim(),
+        version: r?.version || undefined,
+      };
+      if (found && opts.persist) {
+        await this.deps.saveSettings({ gsPath: path }).catch(() => {});
+      }
+      return info;
+    } catch (e: any) {
+      const msg = e instanceof Error ? e.message : String(e ?? 'Ghostscript detection failed');
+      // Map obvious permission/start errors; otherwise keep as generic detection failure.
+      const lower = msg.toLowerCase();
+      const status: GhostscriptDetectStatus = /not allowed|permission|denied|forbidden/.test(lower)
+        ? 'FOUND_BUT_EXECUTION_DENIED'
+        : /failed to start|os error|cannot find|no such file/.test(lower)
+          ? 'FOUND_BUT_FAILED_TO_START'
+          : 'NOT_INSTALLED';
+      return { found: false, path: '', source: 'path', status, message: msg };
+    }
+  }
+
   async detect(opts: { persist?: boolean } = {}): Promise<GhostscriptInfo | null> {
-    if (!this.deps.isTauri()) return null;
-    const s = this.deps.getSettings();
-    const configured = (s.gsPath || '').trim();
-    if (configured) {
-      if (await this.deps.exists(configured) || await this.deps.canRun(configured)) {
-        if (opts.persist) await this.deps.saveSettings({ gsPath: configured }).catch(() => {});
-        return { path: configured, source: 'settings' };
-      }
-    }
-    const names = isWin() ? ['gswin64c', 'gswin32c', 'gs'] : ['gs'];
-    for (const name of names) {
-      if (await this.deps.canRun(name)) {
-        if (opts.persist) await this.deps.saveSettings({ gsPath: name }).catch(() => {});
-        return { path: name, source: 'path' };
-      }
-    }
-    const common = await this.deps.findInCommonLocations();
-    if (common) {
-      if (opts.persist) await this.deps.saveSettings({ gsPath: common }).catch(() => {});
-      return { path: common, source: 'common' };
-    }
-    return null;
+    const r = await this.detectDetailed(opts);
+    if (!r.found || !r.path) return null;
+    return { path: r.path, source: r.source };
   }
 
   async convert(req: EpsConvertRequest): Promise<EpsConvertResult> {
     if (!this.deps.isTauri()) {
       return { ok: false, engineId: this.id, error: err('UNSUPPORTED_ENV', 'EPS import requires the desktop app (Tauri) with Ghostscript installed.') };
     }
+    if (req.signal?.aborted) {
+      return { ok: false, engineId: this.id, svgPath: req.outputSvgPath, error: err('CONVERSION_CANCELED', 'تم إلغاء تحويل EPS.') };
+    }
+
     const timeoutMs = typeof req.timeoutMs === 'number' && req.timeoutMs > 0 ? req.timeoutMs : DEFAULT_TIMEOUT_MS;
-    const gs = req.gsPath || (await this.detect())?.path;
-    if (!gs) {
-      return { ok: false, engineId: this.id, error: err('ENGINE_NOT_FOUND', `Ghostscript not found. Install it from ${ghostscriptInstallHint()}`) };
-    }
+    const requestId = `eps-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    let abortHandler: (() => void) | null = null;
 
-    // Same Ghostscript command arguments as before.
-    const args = [...GS_ARGS_PREFIX, `-sOutputFile=${req.outputSvgPath}`, req.inputPath];
     try {
-      const out = await this.deps.run(gs, args, { timeoutMs, signal: req.signal });
-      const diagnostics = { exitCode: out.code, stdout: out.stdout, stderr: out.stderr, timedOut: out.timedOut, canceled: out.canceled };
-      if (out.canceled) {
-        return { ok: false, engineId: this.id, enginePath: out.program, svgPath: req.outputSvgPath, diagnostics, error: err('CONVERSION_CANCELED', 'تم إلغاء تحويل EPS.') };
-      }
-      if (out.timedOut) {
-        return { ok: false, engineId: this.id, enginePath: out.program, svgPath: req.outputSvgPath, diagnostics, error: err('CONVERSION_TIMEOUT', `انتهت مهلة تحويل EPS (${Math.round(timeoutMs / 1000)}s).`) };
-      }
-
-      let svgText = '';
-      let existsOut = false;
-      try {
-        svgText = await this.deps.readTextFile(req.outputSvgPath);
-        existsOut = svgText.length > 0 || await this.deps.exists(req.outputSvgPath);
-      } catch {
-        existsOut = await this.deps.exists(req.outputSvgPath);
-      }
-
-      if (out.code !== 0 || !existsOut || !svgText.trim()) {
-        const msg = (out.stderr || out.stdout || '').trim().slice(0, 500);
-        if (out.code !== 0) {
-          const code = isPermissionError(out.stderr || out.stdout || msg) ? 'ENGINE_PERMISSION_DENIED' : 'CONVERSION_FAILED';
-          return { ok: false, engineId: this.id, enginePath: out.program, svgPath: req.outputSvgPath, diagnostics, error: err(code, `Ghostscript conversion failed (${out.code}): ${msg || 'no error output'}`) };
+      if (req.signal) {
+        abortHandler = () => { void this.deps.invoke('ghostscript_cancel', { requestId }).catch(() => {}); };
+        if (req.signal.aborted) {
+          abortHandler();
+        } else {
+          req.signal.addEventListener('abort', abortHandler, { once: true });
         }
-        if (!existsOut) return { ok: false, engineId: this.id, enginePath: out.program, svgPath: req.outputSvgPath, diagnostics, error: err('OUTPUT_MISSING', msg || 'Ghostscript produced no SVG output.') };
-        if (existsOut && !svgText.trim()) {
-          try { svgText = await this.deps.readTextFile(req.outputSvgPath); } catch (e: any) {
-            return { ok: false, engineId: this.id, enginePath: out.program, svgPath: req.outputSvgPath, diagnostics, error: err('OUTPUT_NOT_READABLE', `Generated SVG exists but is not readable: ${e?.message || e}`, e) };
-          }
+      }
+
+      const r = await this.deps.invoke<RustConvert>('ghostscript_convert_eps', {
+        inputPath: req.inputPath,
+        outputSvgPath: req.outputSvgPath,
+        timeoutMs,
+        requestId,
+      });
+
+      const diagnostics = {
+        exitCode: r?.exit_code ?? null,
+        stdout: r?.stdout || '',
+        stderr: r?.stderr || '',
+        timedOut: !!r?.timed_out,
+        canceled: !!r?.canceled,
+      };
+      const enginePath = r?.engine_path || undefined;
+      const svgPath = r?.svg_path || req.outputSvgPath;
+      const status = (r?.status || '').trim() || (r?.ok ? 'OK' : 'UNKNOWN');
+
+      if (r?.ok) {
+        const svgText = r?.svg_text || '';
+        if (!svgText.trim()) {
+          return { ok: false, engineId: this.id, enginePath, svgPath, diagnostics, error: err('OUTPUT_EMPTY', 'Ghostscript produced an empty SVG file.') };
         }
-        return { ok: false, engineId: this.id, enginePath: out.program, svgPath: req.outputSvgPath, diagnostics, error: err('OUTPUT_EMPTY', 'Ghostscript produced an empty SVG file.') };
+        return { ok: true, engineId: this.id, enginePath: enginePath || 'ghostscript', svgPath, svgText, diagnostics };
       }
 
-      if (!basicLooksLikeSvg(svgText)) {
-        return { ok: false, engineId: this.id, enginePath: out.program, svgPath: req.outputSvgPath, diagnostics, error: err('OUTPUT_INVALID_SVG', 'Ghostscript output is not a valid SVG document.') };
-      }
-
-      return { ok: true, engineId: this.id, enginePath: out.program, svgPath: req.outputSvgPath, svgText, diagnostics };
+      const code = statusToConvertCode(status);
+      const message = (r?.message || '').trim() || defaultMessageForCode(code);
+      return { ok: false, engineId: this.id, enginePath, svgPath, diagnostics, error: err(code, message) };
     } catch (e: any) {
-      const msg = e instanceof Error ? e.message : String(e);
-      const code = isPermissionError(e) ? 'ENGINE_PERMISSION_DENIED' : 'UNKNOWN';
-      return { ok: false, engineId: this.id, enginePath: gs, svgPath: req.outputSvgPath, error: err(code, msg || String(e), e) };
+      const msg = e instanceof Error ? e.message : String(e ?? 'Ghostscript conversion failed');
+      const lower = msg.toLowerCase();
+      const code: EpsConvertErrorCode = /not allowed|permission|denied|forbidden/.test(lower)
+        ? 'ENGINE_PERMISSION_DENIED'
+        : 'UNKNOWN';
+      return { ok: false, engineId: this.id, svgPath: req.outputSvgPath, error: err(code, msg, e) };
+    } finally {
+      if (abortHandler && req.signal) req.signal.removeEventListener('abort', abortHandler);
     }
+  }
+}
+
+function defaultMessageForCode(code: EpsConvertErrorCode): string {
+  switch (code) {
+    case 'UNSUPPORTED_ENV': return 'EPS import requires the desktop app (Tauri) with Ghostscript installed.';
+    case 'ENGINE_NOT_FOUND': return `Ghostscript was not found. Install it from ${ghostscriptInstallHint()}`;
+    case 'ENGINE_PERMISSION_DENIED': return 'Ghostscript was found but execution was blocked by the system or app permissions.';
+    case 'CONVERSION_TIMEOUT': return `Ghostscript timed out after ${Math.round(DEFAULT_TIMEOUT_MS / 1000)}s.`;
+    case 'CONVERSION_CANCELED': return 'Ghostscript conversion was canceled.';
+    case 'OUTPUT_MISSING': return 'Ghostscript finished but no SVG output file was created.';
+    case 'OUTPUT_NOT_READABLE': return 'Ghostscript produced an SVG file but it could not be read.';
+    case 'OUTPUT_EMPTY': return 'Ghostscript produced an empty SVG file.';
+    case 'OUTPUT_INVALID_SVG': return 'Ghostscript output is not a valid SVG document.';
+    case 'CONVERSION_FAILED': return 'Ghostscript conversion failed.';
+    default: return 'Ghostscript conversion failed.';
   }
 }
 
@@ -359,12 +311,18 @@ const defaultEpsConverter = new GhostscriptEpsConverter();
 export function getEpsConverter(): EpsConverter { return defaultEpsConverter; }
 
 export function ghostscriptInstallHint(): string {
-  return 'https://www.ghostscript.com/releases/gsdnld.html';
+  return 'https://ghostscript.com/releases/gsdnld.html';
 }
 
 /** Detect Ghostscript executable. Returns null when unavailable (including browser mode). */
 export async function detectGhostscript(opts: { persist?: boolean } = {}): Promise<GhostscriptInfo | null> {
   return await defaultEpsConverter.detect(opts);
+}
+
+/** Rich detection result for UI diagnostics. */
+export async function detectGhostscriptDetailed(opts: { persist?: boolean } = {}): Promise<GhostscriptDetectionResult> {
+  const c = defaultEpsConverter as GhostscriptEpsConverter;
+  return await c.detectDetailed(opts);
 }
 
 /** Convert an EPS file to SVG using Ghostscript. (compat wrapper) */

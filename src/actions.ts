@@ -15,7 +15,7 @@ import { brushes, BRUSH_EXT } from './brushes';
 import { getSettings, type CshImportMode } from './settings';
 import { copyToBrushDir, copyToFontDir, copyToOrnamentDir, copyToVectorDir, readBrushDirFiles, readFontDirFiles, readVectorDirFiles, readDirFile, removeStoredFile, writeManagedFile, getVectorDir, FONT_DIR_EXTS, VECTOR_DIR_EXTS } from './storage';
 import { addOrnament, loadOrnamentsFromDir, ignoreOrnamentSources } from './ornamentlib';
-import { getEpsConverter, ghostscriptInstallHint } from './eps';
+import { getEpsConverter, ghostscriptInstallHint, detectGhostscriptDetailed } from './eps';
 import { isTauri } from './fileio';
 
 const doc = () => app.doc;
@@ -296,13 +296,21 @@ export async function importEpsFiles(fs: File[], opts: EpsImportOpts = {}): Prom
   }
 
   const converter = getEpsConverter();
-  const detected = await converter.detect({ persist: true });
-  if (!detected) {
-    const msg = `تعذر تحويل EPS. تأكد من تثبيت Ghostscript. ${ghostscriptInstallHint()}`;
+  const detection = await detectGhostscriptDetailed({ persist: true });
+  if (!detection.found || !detection.path) {
+    let msg: string;
+    if (detection.status === 'FOUND_BUT_EXECUTION_DENIED') {
+      msg = `تم العثور على Ghostscript لكن تم رفض تشغيله بواسطة النظام أو صلاحيات التطبيق. ${detection.message}`;
+    } else if (detection.status === 'FOUND_BUT_FAILED_TO_START' || detection.status === 'FOUND_BUT_VERSION_PROBE_FAILED') {
+      msg = `تم العثور على Ghostscript لكن تعذر تشغيله. ${detection.message}`;
+    } else {
+      msg = `تعذر العثور على Ghostscript. ثبّت Ghostscript ثم حاول مرة أخرى. ${ghostscriptInstallHint()}`;
+    }
     if (!opts.silent) app.toast(msg, 7000);
     out.errors.push(msg);
     return out;
   }
+  const detected = { path: detection.path, source: detection.source };
 
   const sources = opts.copy === false ? fs.map((_, i) => opts.sources?.[i]) : await archiveFiles(fs, 'vectors');
   for (const [i, f] of fs.entries()) {

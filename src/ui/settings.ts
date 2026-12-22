@@ -19,7 +19,7 @@ import {
   importBrushFiles, addFontFiles, importCshFiles, importEpsFiles,
   reloadBrushLibrary, reloadFontLibrary, reloadOrnamentLibrary, reloadVectorLibrary,
 } from '../actions';
-import { detectGhostscript, ghostscriptInstallHint } from '../eps';
+import { detectGhostscriptDetailed, ghostscriptInstallHint } from '../eps';
 import { icon } from './icons';
 
 /* FolderKind defined above */
@@ -224,12 +224,18 @@ function folderPane(kind: FolderKind): HTMLElement {
     const gsHint = h('div', { class: 'st-hint' }, '');
     const refreshGs = async () => {
       gsBtn.disabled = true;
-      gsValue.textContent = t('Checking…');
+      gsValue.textContent = t('Checking...');
       try {
-        const info = await detectGhostscript({ persist: false });
-        if (info) {
+        const info = await detectGhostscriptDetailed({ persist: false });
+        if (info.found && info.path) {
           gsValue.textContent = info.path;
-          gsHint.textContent = `${t('Detected')} (${info.source})`;
+          gsHint.textContent = `${t('Detected')} (${info.source}${info.version ? ` — ${info.version}` : ''})`;
+        } else if (info.status === 'FOUND_BUT_EXECUTION_DENIED') {
+          gsValue.textContent = info.path || t('Found but blocked');
+          gsHint.textContent = `تم العثور على Ghostscript لكن تم رفض تشغيله. ${info.message}`;
+        } else if (info.status === 'FOUND_BUT_FAILED_TO_START' || info.status === 'FOUND_BUT_VERSION_PROBE_FAILED') {
+          gsValue.textContent = info.path || t('Found but failed to start');
+          gsHint.textContent = `تم العثور على Ghostscript لكن تعذر تشغيله. ${info.message}`;
         } else {
           gsValue.textContent = t('Not detected');
           gsHint.textContent = `${t('EPS import requires Ghostscript. Download:')} ${ghostscriptInstallHint()}`;
