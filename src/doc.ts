@@ -322,7 +322,7 @@ export class Doc extends Emitter {
     this.changed();
   }
   flip(axis: 'h' | 'v') {
-    const ns = this.topmost(this.sel).filter(n => !n.locked);
+    const ns = this.topmost(this.sel).filter(n => !n.locked && n.visible);
     const b = this.selBox(ns);
     if (!b || !ns.length) return;
     const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
@@ -331,7 +331,7 @@ export class Doc extends Emitter {
     this.commit();
   }
   rotateSel(deg: number) {
-    const ns = this.topmost(this.sel).filter(n => !n.locked);
+    const ns = this.topmost(this.sel).filter(n => !n.locked && n.visible);
     const b = this.selBox(ns);
     if (!b || !ns.length) return;
     const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
